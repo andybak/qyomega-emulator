@@ -129,12 +129,13 @@ the popup was dismissed with EXIT.
 | POST `/firmware` | Body is the user's firmware (Yamaha's update .mid or a 2 MiB image). Checked, saved as `sequencer_flash.bin`, then the unit boots. Refused with 409 once a unit is running and with 403 for cross site requests. Until the unit is up, `/` serves `setup.html` |
 | GET `/midi/out?since=N` | Messages the unit sent on MIDI OUT after the safety filter (`midisafe.go`), each with its age in ms, plus counts of what was blocked |
 | POST `/midi/in` | Live MIDI from the page into the unit's MIDI IN. At most 1 KB, same origin only, SysEx and system messages dropped |
-| POST `/midi/policy` | Opt ins for the output: `{"Transport":bool,"ProgramChange":bool}`, both off by default |
+| POST `/midi/policy` | Opt ins for the output: `{"Transport":bool,"ProgramChange":bool,"SysEx":bool}`, all off by default. SysEx passes whole messages, minus the QY100 erase and updater messages (`sysexAllowed` in `midisafe.go`) |
 | GET `/status` | JSON: program counter, instruction count, light latch, error text if the CPU stopped |
 | GET `/leds?since=N` | Light latch changes with their age, so the page can replay them in time |
 | GET `/screen.png` | The LCD as an image |
 | GET `/keys`, POST `/key?name=X&down=1\|0` | Key names; press or release one |
 | POST `/sysex` (raw `.syx` or hex text), GET `/sysex/progress` | Send SysEx to the emulated MIDI IN, replies in the body; progress of a long transfer |
+| GET `/export.syx?kind=song\|style&n=N` | Bulk mode ON, a dump request for one user song (1 to 20) or style (1 to 64), bulk mode OFF; the data blocks come back as a `.syx` file, 404 if nothing did (`export.go`) |
 | POST `/reset[?factory=1]` | Power cycle, keeping or blanking memory |
 | GET `/tg?from=N&epoch=E` | Bytes sent toward the sound CPU, for the page's synthesizer |
 | GET `/soundfonts.json`, `/soundfonts/NAME`, `/vendor/...` | Static files |

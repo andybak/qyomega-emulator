@@ -15,7 +15,8 @@ import (
 
 // Live MIDI routes. The server never opens a MIDI port: it only hands filtered bytes to the page
 // (/midi/out) and takes bytes from it (/midi/in). Which real ports are used, if any, is the user's
-// choice in the page, through the browser's Web MIDI API without System Exclusive access.
+// choice in the page, through the browser's Web MIDI API. System Exclusive access is requested from
+// the browser only when the user switches SysEx on.
 
 const maxMIDIIn = 1024
 
@@ -47,7 +48,7 @@ func (s *Server) handleMIDIOut(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"next": next, "msgs": out, "blocked": blocked, "epoch": epoch, "policy": s.outF.Policy()})
 }
 
-// handleMIDIPolicy sets the two optional message groups for the output. Both start off.
+// handleMIDIPolicy sets the three optional message groups for the output. All start off.
 func (s *Server) handleMIDIPolicy(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
@@ -60,7 +61,7 @@ func (s *Server) handleMIDIPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	var p MIDIPolicy
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256)).Decode(&p); err != nil {
-		http.Error(w, "expected {\"Transport\":bool,\"ProgramChange\":bool}", http.StatusBadRequest)
+		http.Error(w, "expected {\"Transport\":bool,\"ProgramChange\":bool,\"SysEx\":bool}", http.StatusBadRequest)
 		return
 	}
 	s.outF.SetPolicy(p)

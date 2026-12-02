@@ -10,12 +10,7 @@
     --bg: #1b1d21; --fg: #e6e6e6; --muted: #8b9098; --panel: #2a2d33;
     --key: #3a3e46; --keyhi: #4b505a; --accent: #4aa3ff; --white: #e9e9ea; --black: #15171a;
   }
-  @media (prefers-color-scheme: light) {
-    :root {
-      --bg: #eceef1; --fg: #1d2025; --muted: #5d6470; --panel: #ffffff;
-      --key: #dfe2e7; --keyhi: #cdd2da; --accent: #0b6bcb; --white: #ffffff; --black: #23262b;
-    }
-  }
+  /* the Dark look stays dark whatever the browser prefers; the other looks set their own colours */
   html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }
   main { max-width: 1800px; margin: 0 auto; padding: 8px 16px 16px; }
   /* The faceplate follows the front panel drawing in the owner's manual (p. 20), with a bigger screen and a
@@ -102,7 +97,8 @@
   #leds i { width: 12px; height: 12px; border-radius: 50%; background: var(--key); box-shadow: inset 0 0 0 1px var(--muted); }
   #leds i.on { background: #ff5a3c; box-shadow: 0 0 6px #ff5a3c; }
   label.opt { display: block; color: var(--muted); font-size: 0.85rem; margin-bottom: 8px; }
-  #drop { border: 2px dashed var(--muted); border-radius: 8px; padding: 18px 12px; text-align: center; color: var(--muted); cursor: pointer; margin-bottom: 8px; }
+  #drop { display: block; border: 2px dashed var(--muted); border-radius: 8px; padding: 18px 12px; text-align: center; color: var(--muted); cursor: pointer; margin-bottom: 8px; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   #drop.over { border-color: var(--accent); color: var(--fg); }
   textarea { width: 100%; box-sizing: border-box; background: var(--key); color: var(--fg); border: 0; border-radius: 6px; padding: 8px; font: 0.8rem ui-monospace, Consolas, monospace; margin-bottom: 8px; }
   #sysprog { display: none; margin: 0 0 8px; }
@@ -411,9 +407,8 @@
   </div>
   </div>
   <div class="card">
-    <div id="drop" tabindex="0">Drop a .syx file here, or click to choose one
-      <input id="file" type="file" accept=".syx,.SYX,application/octet-stream" hidden>
-    </div>
+    <label id="drop" for="file" tabindex="0">Drop a .syx file here, or click to choose one</label>
+    <input id="file" type="file" accept=".syx,.SYX,application/octet-stream" aria-label="Choose a .syx file" class="visually-hidden">
     <label class="opt"><input type="checkbox" id="wrap" checked> Wrap in bulk mode ON and OFF (needed for pattern data and dump requests)</label>
     <textarea id="hex" rows="2" spellcheck="false" placeholder="or hex text, for example: F0 43 20 5F 13 00 00 F7"></textarea>
     <div class="group"><button class="k" id="sendhex" type="button">Send hex</button></div>
@@ -423,9 +418,19 @@
     </div>
     <pre id="sysout">SysEx goes to the emulated unit only. Real MIDI ports are used only through the Live MIDI card below, when you choose them.</pre>
   </div>
+  <div class="card" id="exportcard">
+    <h2 class="sect">Export</h2>
+    <p class="hint" style="margin:0 0 8px">Saves a user song or user style from the emulated unit as a .syx file. Stop playback and leave any edit screen first. The file holds the data blocks only; a real QY100 needs bulk mode ON before and OFF after them, which this page adds when you send a file back.</p>
+    <div class="group">
+      <label class="opt" style="margin:0">Item <select id="expKind" aria-label="Item to export"><option value="style">User style</option><option value="song">User song</option></select></label>
+      <label class="opt" style="margin:0">Number <input id="expNum" type="number" min="1" max="64" value="1" aria-label="Number" style="width:4.5em"></label>
+      <button class="k" id="expGo" type="button" style="flex:0 0 auto;min-height:28px;padding:2px 10px">Download .syx</button>
+    </div>
+    <div id="expOut" class="hint" style="margin-top:6px"></div>
+  </div>
   <div class="card" id="midicard">
     <h2 class="sect">Live MIDI</h2>
-    <p class="hint" style="margin:0 0 8px">Off until you press Enable. Needs a Chromium based browser (Chrome, Edge, Brave, Opera); Firefox and Safari do not support it. Nothing is opened or remembered between visits. Only ports you pick here are used, and System Exclusive access is never requested from the browser.</p>
+    <p class="hint" style="margin:0 0 8px">Off until you press Enable. Needs a Chromium based browser (Chrome, Edge, Brave, Opera); Firefox and Safari do not support it. Nothing is opened or remembered between visits. Only ports you pick here are used, and System Exclusive access is requested from the browser only if you switch SysEx on below.</p>
     <div class="group">
       <button class="k" id="midiEnable" type="button" style="flex:0 0 auto;min-height:28px;padding:2px 10px">Enable MIDI</button>
       <label class="opt" style="margin:0">In <select id="midiIn" disabled aria-label="MIDI input"><option value="">None</option></select></label>
@@ -434,8 +439,9 @@
     <div class="group">
       <label class="opt" style="margin:0"><input type="checkbox" id="midiClock"> Send clock, start and stop</label>
       <label class="opt" style="margin:0"><input type="checkbox" id="midiPC"> Send program changes</label>
+      <label class="opt" style="margin:0"><input type="checkbox" id="midiSx"> Send SysEx</label>
     </div>
-    <pre id="midistat">Out sends only notes, pitch bend, aftertouch and the ordinary performance controllers. Never sent: System Exclusive (bulk dumps, resets, parameter changes), System Reset, bank select, RPN and NRPN, all sound off and the other mode controllers. Switching Out to None releases any held notes.</pre>
+    <pre id="midistat">Out sends only notes, pitch bend, aftertouch and the ordinary performance controllers. Never sent: System Reset, bank select, RPN and NRPN, all sound off and the other mode controllers. System Exclusive (XG and GM resets, parameter changes, bulk dumps) is off until you tick Send SysEx, which also asks the browser for SysEx access. Even then the messages that erase a QY100 or reflash its firmware are held back. Bulk dumps from the unit do overwrite a real QY100's memory, so only switch it on with an output you mean to write to. Switching Out to None releases any held notes.</pre>
   </div>
   <p class="hint">The small letter on each button is the computer key that presses it, and several can be held at once, so SHIFT + F1 is Shift + 1. Digits are F1 to F4 then AMP, PARAM, SONG, PATTERN, MENU, CARD; Z X C V B N M are OCT DOWN, OCT UP, TOP, BWD, FWD, STOP, REC. A mouse click while a key is held also combines (hold Shift on the keyboard, click F1).</p>
   <p class="hint">Free software under the GNU General Public License v3.0. Sound: SpessaSynth by spessasus (Apache-2.0), fflate by Arjun Barrett (MIT), stb_vorbis by Sean Barrett; GeneralUser GS by S. Christian Collins if you add it. CPU tables from MAME (BSD-3-Clause, Olivier Galibert). By Doffu. The Doffu cloud logo and the name DOFFU are copyright Doffu, all rights reserved, and are not under the GPL. The firmware is not included. Full credits are in NOTICE.md.</p>
@@ -875,6 +881,31 @@
     progText.textContent = text;
     if (state) progHide = setTimeout(() => { progBox.className = ''; }, 8000);
   }
+  // Export: ask the emulated unit for one user song (1 to 20) or style (1 to 64) and save the reply.
+  {
+    const kindEl = document.getElementById('expKind'), numEl = document.getElementById('expNum');
+    const goEl = document.getElementById('expGo'), outEl = document.getElementById('expOut');
+    const limit = () => kindEl.value === 'song' ? 20 : 64;
+    kindEl.addEventListener('change', () => { numEl.max = limit(); if (+numEl.value > limit()) numEl.value = limit(); });
+    goEl.addEventListener('click', async () => {
+      if (sending) { outEl.textContent = 'another SysEx transfer is in progress'; return; }
+      const n = Math.round(+numEl.value);
+      if (!(n >= 1 && n <= limit())) { outEl.textContent = 'the number must be 1 to ' + limit(); return; }
+      goEl.disabled = true; outEl.textContent = 'asking the unit ...';
+      try {
+        const r = await fetch('/export.syx?kind=' + kindEl.value + '&n=' + n);
+        if (!r.ok) { outEl.textContent = (await r.text()).trim(); return; }
+        const blob = await r.blob();
+        const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'export.syx';
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        outEl.textContent = 'saved ' + name + ' (' + blob.size + ' bytes)';
+      } catch (e) { outEl.textContent = 'no connection'; }
+      finally { goEl.disabled = false; }
+    });
+  }
   async function sendSysex(body, label) {
     if (sending) return;
     sending = true;
@@ -925,7 +956,8 @@
     return out;
   }
   async function sendFile(f) { sendSysex(wrap(new Uint8Array(await f.arrayBuffer())), f.name); }
-  drop.addEventListener('click', () => fileIn.click());
+  // the drop zone is a label for the file input, so the browser opens the chooser itself; only the keyboard needs help
+  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
   fileIn.addEventListener('change', () => { if (fileIn.files[0]) sendFile(fileIn.files[0]); fileIn.value = ''; });
   for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
   for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); });
@@ -955,16 +987,26 @@
 (() => {
   const $ = id => document.getElementById(id);
   const enableBtn = $('midiEnable'), inSel = $('midiIn'), outSel = $('midiOut'), stat = $('midistat');
-  const optClock = $('midiClock'), optPC = $('midiPC');
+  const optClock = $('midiClock'), optPC = $('midiPC'), optSx = $('midiSx');
   const note = stat.textContent;
   let access = null, inPort = null, outPort = null, since = 0, timer = null;
+  let sxAccess = false;            // the browser has granted SysEx access to the current MIDI access
   const held = new Set();          // notes sent and not yet released, so they can be let go
   let blockedText = '';
 
-  // the only messages the page will ever pass to a port: channel voice and the four clock bytes
+  // the QY100 messages that erase it or rewrite its firmware, refused here as well as by the server
+  const erases = d => d[1] === 0x43 && d[3] === 0x5F &&
+    (((d[2] >> 4) === 1 && [0x08, 0x18, 0x01, 0x03].includes(d[4])) || ((d[2] >> 4) === 0 && d[4] === 0 && d[5] === 0x40));
+
+  // the only messages the page will ever pass to a port: channel voice, the four clock bytes and,
+  // when the user has switched it on and the browser allowed it, whole System Exclusive messages
   const sane = d => {
     if (!d.length) return false;
     const s = d[0];
+    if (s === 0xF0) {
+      return optSx.checked && sxAccess && d.length >= 6 && d[d.length - 1] === 0xF7 &&
+        d.slice(1, -1).every(b => b < 0x80) && !erases(d);
+    }
     if (s >= 0xF8) return s === 0xF8 || s === 0xFA || s === 0xFB || s === 0xFC;
     if (s < 0x80 || s >= 0xF0) return false;
     const need = (s & 0xF0) === 0xC0 || (s & 0xF0) === 0xD0 ? 2 : 3;
@@ -990,7 +1032,7 @@
   }
 
   async function push() {
-    const body = JSON.stringify({ Transport: optClock.checked, ProgramChange: optPC.checked });
+    const body = JSON.stringify({ Transport: optClock.checked, ProgramChange: optPC.checked, SysEx: optSx.checked && sxAccess });
     try { await fetch('/midi/policy', { method: 'POST', body }); } catch (e) {}
   }
   async function poll() {
@@ -1042,13 +1084,30 @@
   enableBtn.addEventListener('click', async () => {
     if (access) return;
     if (!navigator.requestMIDIAccess) { say('This browser has no Web MIDI. Use Chrome, Edge, Brave or Opera.'); return; }
-    try { access = await navigator.requestMIDIAccess({ sysex: false }); }   // never asks for SysEx
-    catch (e) { say('MIDI access was refused.'); return; }
+    try { access = await navigator.requestMIDIAccess({ sysex: optSx.checked }); sxAccess = optSx.checked; }   // SysEx only if the user ticked it
+    catch (e) { say('MIDI access was refused.'); optSx.checked = false; return; }
     enableBtn.disabled = true; enableBtn.textContent = 'MIDI enabled';
     inSel.disabled = outSel.disabled = false;
-    const refresh = () => { fill(inSel, access.inputs); fill(outSel, access.outputs); };
     refresh(); access.onstatechange = () => { refresh(); pick(); };
     say('Choose a port. Both start on None.');
+    push();
+  });
+  const refresh = () => { fill(inSel, access.inputs); fill(outSel, access.outputs); };
+
+  // Ticking Send SysEx after MIDI is enabled asks the browser again, this time with SysEx access.
+  // The ports are looked up afresh because they belong to the new access. Unticking only stops the
+  // server and the page passing SysEx; the browser keeps its grant until the page is reloaded.
+  optSx.addEventListener('change', async () => {
+    if (optSx.checked && access && !sxAccess) {
+      try {
+        const a = await navigator.requestMIDIAccess({ sysex: true });
+        releaseHeld(); outPort = null;
+        if (inPort) { inPort.onmidimessage = null; inPort = null; }
+        access.onstatechange = null; access = a; sxAccess = true;
+        access.onstatechange = () => { refresh(); pick(); };
+        refresh(); pick();
+      } catch (e) { optSx.checked = false; say('The browser refused SysEx access, so SysEx stays off.'); return; }
+    }
     push();
   });
   inSel.addEventListener('change', pick);

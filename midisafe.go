@@ -11,7 +11,8 @@ import "sync"
 // could reset, reconfigure or overwrite another device is dropped here, on the server, before the
 // page ever sees it:
 //
-//   - all System Exclusive (bulk dumps, XG and GM resets, parameter changes, update traffic)
+//   - System Exclusive (bulk dumps, XG and GM resets, parameter changes), unless the user switches
+//     it on, and even then never the messages that erase a QY100 or rewrite its firmware
 //   - System Reset (FF), tune request, song position and song select
 //   - Bank Select, RPN and NRPN controllers, and controllers 120 to 127 (all sound off, reset all
 //     controllers, local control, mode changes)
@@ -25,6 +26,7 @@ import "sync"
 type MIDIPolicy struct {
 	Transport     bool // clock, start, stop, continue
 	ProgramChange bool
+	SysEx         bool // whole System Exclusive messages, minus the ones sysexAllowed refuses
 }
 
 // midiBlockedKinds names the groups of dropped messages for the page's counter.
@@ -36,9 +38,46 @@ const (
 	kindMode    = "Mode and reset controllers"
 	kindProgram = "Program change"
 	kindClock   = "Clock and transport"
+	kindErase   = "SysEx that erases or reflashes a QY100"
 )
 
 const midiLogMax = 4096
+
+// maxSysEx is the longest System Exclusive message the output will pass. The unit's bulk blocks are
+// about 160 bytes and an XG bulk dump a few hundred; anything far past that is not a message to trust.
+const maxSysEx = 4096
+
+// sysexAllowed says whether a complete System Exclusive message may leave when the user has
+// switched SysEx on. Everything passes (XG, GM and GS messages, other makers' gear, the unit's own
+// parameter changes and bulk blocks) except what would erase a QY100 or rewrite its firmware. The
+// emulated unit does not send these on its own, but a panel started dump begins with CLEAR ALL
+// (bulk mode ON, CLEAR ALL, data, bulk mode OFF), so without this a dump would wipe a real unit
+// before it wrote the data.
+//
+// All of it is for the QY100 family, Yamaha (43) with model 5F:
+//   - parameter change (device 1n) at address 08 or 18: the CLEAR and INIT EFFECT commands
+//   - parameter change at address 01 or 03: the updater's erase and verify control messages
+//   - bulk block (device 0n) with byte count 00 40: the updater's 64 byte firmware blocks
+func sysexAllowed(m []byte) bool {
+	if len(m) < 6 || m[0] != 0xF0 || m[len(m)-1] != 0xF7 {
+		return false
+	}
+	if m[1] != 0x43 || m[3] != 0x5F {
+		return true
+	}
+	switch m[2] >> 4 {
+	case 0x1:
+		switch m[4] {
+		case 0x08, 0x18, 0x01, 0x03:
+			return false
+		}
+	case 0x0:
+		if len(m) > 6 && m[4] == 0x00 && m[5] == 0x40 {
+			return false
+		}
+	}
+	return true
+}
 
 // MIDIMsg is one message that was let through.
 type MIDIMsg struct {
@@ -58,7 +97,9 @@ type MIDIFilter struct {
 	n      int
 	need   int
 	sysex  bool
-	ignore int // data bytes of a dropped system common message still to skip
+	keep   bool   // the SysEx in progress began while the policy allowed it, so it is being collected
+	sx     []byte // that SysEx so far
+	ignore int    // data bytes of a dropped system common message still to skip
 
 	seq     int
 	log     []MIDIMsg
@@ -80,7 +121,7 @@ func (f *MIDIFilter) Policy() MIDIPolicy     { f.mu.Lock(); defer f.mu.Unlock();
 // Reset forgets a half received message (after a power cycle of the unit).
 func (f *MIDIFilter) Reset() {
 	f.mu.Lock()
-	f.status, f.n, f.need, f.sysex, f.ignore = 0, 0, 0, false, 0
+	f.status, f.n, f.need, f.sysex, f.keep, f.sx, f.ignore = 0, 0, 0, false, false, nil, 0
 	f.mu.Unlock()
 }
 
@@ -113,11 +154,26 @@ func (f *MIDIFilter) Feed(raw []byte, now int64) {
 				f.block(kindReset)
 			}
 		case b >= 0x80:
-			f.sysex, f.ignore, f.n = false, 0, 0
+			if f.sysex && f.keep && b != 0xF7 { // a status byte ends a SysEx early: the message is broken
+				f.block(kindSysEx)
+			}
+			if b == 0xF7 && f.sysex && f.keep {
+				f.sx = append(f.sx, b)
+				if sysexAllowed(f.sx) {
+					f.emit(now, f.sx...)
+				} else {
+					f.block(kindErase)
+				}
+			}
+			f.sysex, f.keep, f.sx, f.ignore, f.n = false, false, nil, 0, 0
 			switch {
 			case b == 0xF0:
 				f.status, f.sysex = 0, true
-				f.block(kindSysEx)
+				if f.pol.SysEx {
+					f.keep, f.sx = true, []byte{b}
+				} else {
+					f.block(kindSysEx)
+				}
 			case b == 0xF7:
 				f.status = 0
 			case b >= 0xF1: // system common: dropped, and its data bytes skipped
@@ -138,6 +194,14 @@ func (f *MIDIFilter) Feed(raw []byte, now int64) {
 			}
 		default: // data byte
 			if f.sysex {
+				if f.keep {
+					if len(f.sx) >= maxSysEx { // far too long to be a message: drop it
+						f.keep, f.sx = false, nil
+						f.block(kindSysEx)
+					} else {
+						f.sx = append(f.sx, b)
+					}
+				}
 				continue
 			}
 			if f.ignore > 0 {

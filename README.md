@@ -131,11 +131,11 @@ with a screen about twice the original size.
 * **Live MIDI.** Browsers: this needs Web MIDI, which Chrome, Edge, Brave, Opera and other Chromium
   based browsers have. Firefox needs an extra permission step and an add on, and Safari has no Web MIDI,
   so Live MIDI will not work there (everything else on the page does). Press Enable on the Live MIDI card to pick a MIDI input (a keyboard or DAW feeds the
-  unit's MIDI IN) and an output (what the unit sends). It uses the browser's Web MIDI without System
-  Exclusive access, both ports start on None and nothing is remembered between visits. The output is
+  unit's MIDI IN) and an output (what the unit sends). It uses the browser's Web MIDI, with System
+  Exclusive access requested only if you tick Send SysEx, both ports start on None and nothing is remembered between visits. The output is
   filtered on the server (`midisafe.go`) with an allow list: notes, pitch bend, aftertouch and the
-  ordinary performance controllers go out. Never sent: any SysEx (bulk dumps, XG and GM resets,
-  parameter changes), System Reset, song position or select, bank select, RPN and NRPN, controllers
+  ordinary performance controllers go out. SysEx (bulk dumps, XG and GM resets, parameter changes) goes out only if you tick Send SysEx, and then still never the messages that erase a QY100 or rewrite its firmware; a bulk dump does overwrite a real QY100's memory, so tick it only for an output you mean to write to. Never sent:
+  System Reset, song position or select, bank select, RPN and NRPN, controllers
   120 to 127, and, unless you tick them, program changes and clock, start and stop. That includes
   everything the firmware sends during boot or a Factory Reset. The notes you
   send in come back out as the unit echoes them, so do not route the output to the same device as
@@ -143,6 +143,11 @@ with a screen about twice the original size.
 * **SysEx.** Drop a `.syx` file or paste hex text. Messages go to the emulated MIDI IN (never a real
   port), replies are listed, and a progress bar shows long uploads. A 30 KB pattern file (about 195 messages) loads in roughly
   14 seconds.
+* **Export.** The Export card saves one user style (1 to 64) or user song (1 to 20) from the emulated
+  unit as a `.syx` file (`U01.syx`, `song01.syx`). It asks the unit for a dump the way the Data Filer
+  does, so stop playback and leave any edit screen first; an empty slot says so. The file holds the
+  data blocks only, in the order the unit sent them, so it loads back here and works with the toolkit.
+  Song export uses the same request but has not been tried against a unit holding a song.
 * **Debug.** The line under the soundfont list is the CPU program counter and the instruction
   count since power on.
 * `?ad` hides everything below the device and fixes its size, for screenshots and screen recordings.

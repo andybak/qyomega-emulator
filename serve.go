@@ -140,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/midi/policy", s.handleMIDIPolicy)
 	mux.HandleFunc("/sysex", s.handleSysex)
 	mux.HandleFunc("/sysex/progress", s.handleSysexProgress)
+	mux.HandleFunc("/export.syx", s.handleExport)
 	mux.HandleFunc("/reset", s.handleReset)
 	mux.HandleFunc("/tg", s.handleTG)
 	mux.HandleFunc("/synth.js", s.handleSynth)
