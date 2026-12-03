@@ -12,7 +12,7 @@ func BenchmarkRun(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		b.Skip("no boot.snap")
 	}
 	b.ResetTimer()

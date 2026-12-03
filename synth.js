@@ -227,6 +227,7 @@
       this.volume = v;
       if (this.master) this.master.gain.value = v;
     }
+    playTime() { return Math.max(this.ctx.currentTime, this.eventTime || 0); }
 
     // -- events from the parser (state is tracked even while sound is off)
     reset() {
@@ -259,7 +260,7 @@
       if (!this.enabled) return;
       for (const vo of this.voices) {
         if (vo.part !== i) continue;
-        for (const o of vo.oscs) o.osc.detune.value = o.cents + v / 8192 * 200;
+        for (const o of vo.oscs) o.osc.detune.setValueAtTime(o.cents + v / 8192 * 200, this.playTime());
       }
     }
 
@@ -275,15 +276,15 @@
     }
     applyPart(p) {
       if (!p.node) return;
-      p.node.gain.value = (p.vol / 127) * (p.expr / 127);
-      p.panner.pan.value = p.pan === 0 ? 0 : Math.max(-1, Math.min(1, (p.pan - 64) / 63));
+      p.node.gain.setValueAtTime((p.vol / 127) * (p.expr / 127), this.playTime());
+      p.panner.pan.setValueAtTime(p.pan === 0 ? 0 : Math.max(-1, Math.min(1, (p.pan - 64) / 63)), this.playTime());
     }
     noteOn(i, note, vel) {
       if (!this.enabled) return;
       const p = this.parts[i];
       const out = this.partNode(p);
       if (this.isDrum(p)) { this.drum(out, note, vel); return; }
-      const ctx = this.ctx, t = ctx.currentTime;
+      const ctx = this.ctx, t = this.playTime();
       const spec = FAMILIES[p.program >> 3];
       const amp = Math.pow(vel / 127, 1.4) * 0.55;
       const g = ctx.createGain();
@@ -322,12 +323,12 @@
     release(vo) {
       if (vo.released) return;
       vo.released = true;
-      const t = this.ctx.currentTime, r = vo.spec.r;
+      const t = this.playTime(), r = vo.spec.r;
       if (vo.g.gain.cancelAndHoldAtTime) vo.g.gain.cancelAndHoldAtTime(t);
       else vo.g.gain.cancelScheduledValues(t);
       vo.g.gain.setTargetAtTime(0, t, r / 3);
       for (const o of vo.oscs) o.osc.stop(t + r * 1.6 + 0.05);
-      setTimeout(() => this.forget(vo), (r * 1.6 + 0.2) * 1000);
+      setTimeout(() => this.forget(vo), (t - this.ctx.currentTime + r * 1.6 + 0.2) * 1000);
     }
     kill(vo) {
       if (!vo) return;
@@ -361,7 +362,7 @@
       o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.02);
     }
     drum(out, note, vel) {
-      const t = this.ctx.currentTime, a = Math.pow(vel / 127, 1.3) * 0.7;
+      const t = this.playTime(), a = Math.pow(vel / 127, 1.3) * 0.7;
       switch (DRUM_KIND[note] || 'blip') {
         case 'kick': this.sweep(out, t, 160, 42, 0.32, 'sine', a * 1.2); this.noiseBurst(out, t, 0.02, 'highpass', 2500, 0.7, a * 0.25); break;
         case 'snare': this.sweep(out, t, 210, 150, 0.12, 'triangle', a * 0.5); this.noiseBurst(out, t, 0.2, 'highpass', 1500, 0.7, a * 0.8); break;
@@ -449,6 +450,7 @@
   // Polls /tg, feeds the parser, and starts over when the unit was power cycled. The engine is
   // the built in synthesizer or a soundfont (sfengine.js, loaded on demand). While sound is off
   // the parser still follows the stream, so a newly started engine gets the current state.
+  const resumeGap = 1.0;        // seconds without a usable clock before treating data as history
   class QYSound {
     constructor() {
       this.builtin = new WebAudioEngine();
@@ -457,25 +459,89 @@
       this.choice = 'builtin';      // 'builtin' or a file name in soundfonts/
       this.on = false;
       this.volume = 0.7;
+      this.bufferMs = 150;
+      this.appliedLead = this.bufferMs / 1000;
       this.epoch = null; this.next = 0; this.busy = false; this.timer = null;
+      this.clockOffset = null;
+      this.lastPollTime = 0;
+      this.lastEventTime = 0;
     }
-    start() { if (!this.timer) this.timer = setInterval(() => this.poll(), 30); }
+    start() { if (!this.timer) this.timer = setInterval(() => this.poll(), 15); }
+    feedTimed(bytes, clock, hz) {
+      const eng = this.parser.eng, view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (bytes.length % 9 || !Number.isFinite(clock) || !(hz > 0)) throw new Error('invalid sound clock');
+      if (!eng.ctx) {
+        for (let i = 8; i < bytes.length; i += 9) this.parser.byte(bytes[i]);
+        return;
+      }
+      const now = eng.ctx.currentTime, head = clock / hz;
+      const elapsed = now - this.lastPollTime;
+      const targetLead = this.bufferMs / 1000;
+      const error = now + this.appliedLead - head - this.clockOffset;
+      const resuming = this.clockOffset === null || elapsed >= resumeGap || Math.abs(error) >= resumeGap;
+      this.lastPollTime = now;
+      if (resuming) {
+        this.appliedLead = targetLead;
+        this.clockOffset = now + targetLead - head;
+        this.lastEventTime = 0;
+      } else {
+        // Ease a live buffer change while notes are queued so a reduction
+        // doesn't push a batch of notes onto the same beat.
+        const limit = this.lastEventTime > now ? elapsed * 0.05 : Infinity;
+        const change = Math.max(-limit, Math.min(limit, targetLead - this.appliedLead));
+        this.appliedLead += change;
+        this.clockOffset += change;
+        // A stale HTTP response can be followed immediately by a fresh one.
+        // Track sustained drift slowly enough that neither response moves the beat.
+        if (Math.abs(error) > 0.025) this.clockOffset += Math.sign(error) * elapsed * 0.004;
+        if (bytes.length) {
+          // If the buffer really ran dry, delay the whole batch just enough to
+          // play it in order, including its note-offs. Keep this offset for the next poll.
+          const first = Number(view.getBigUint64(0, true)) / hz;
+          this.clockOffset = Math.max(this.clockOffset, now + 0.005 - first);
+        }
+      }
+      let catchingUp = false;
+      try {
+        for (let i = 0; i < bytes.length; i += 9) {
+          const at = Number(view.getBigUint64(i, true)) / hz + this.clockOffset;
+          if (resuming && at < now) {
+            // A newly opened or backgrounded tab can receive minutes of history.
+            // Restore patch/controller state without playing those old notes.
+            if (!catchingUp) {
+              eng.reset(); this.parser.setEngine(NULL_ENGINE); catchingUp = true;
+            }
+          } else {
+            if (catchingUp) { this.parser.setEngine(eng); catchingUp = false; }
+            this.lastEventTime = Math.max(this.lastEventTime, now, at);
+            eng.eventTime = this.lastEventTime;
+          }
+          this.parser.byte(bytes[i + 8]);
+        }
+      } finally {
+        eng.eventTime = 0;
+        if (catchingUp) this.parser.setEngine(eng);
+      }
+    }
     async poll() {
       if (this.busy) return;
       this.busy = true;
       try {
-        const r = await fetch('/tg?epoch=' + (this.epoch === null ? '' : this.epoch) + '&from=' + this.next, { cache: 'no-store' });
+        const r = await fetch('/tg?timed=1&epoch=' + (this.epoch === null ? '' : this.epoch) + '&from=' + this.next, { cache: 'no-store' });
+        if (!r.ok) return;
+        const bytes = new Uint8Array(await r.arrayBuffer());
         const epoch = r.headers.get('X-QY-Epoch');
         if (epoch !== this.epoch) {          // a power cycle: the stream and its state start over
           this.parser.reset(); this.parser.clearState();
           const e = this.parser.eng; if (e !== NULL_ENGINE) e.reset();
           this.epoch = epoch;
+          this.clockOffset = null;
         }
+        if (r.headers.has('X-QY-Clock')) this.feedTimed(bytes, Number(r.headers.get('X-QY-Clock')), Number(r.headers.get('X-QY-Clock-Hz')));
+        else this.parser.feed(bytes);
         this.next = Number(r.headers.get('X-QY-Next'));
-        const bytes = new Uint8Array(await r.arrayBuffer());
-        if (bytes.length) this.parser.feed(bytes);
       } catch (e) { /* server away, try again */ }
-      this.busy = false;
+      finally { this.busy = false; }
     }
     setVolume(v) {
       this.volume = v;
@@ -504,6 +570,7 @@
       }
       if (old !== NULL_ENGINE && old !== eng && old.disable) old.disable();
       this.parser.setEngine(eng);
+      this.clockOffset = null;
     }
     async setEnabled(on) {
       this.on = on;

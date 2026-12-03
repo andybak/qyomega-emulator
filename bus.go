@@ -19,7 +19,8 @@ type Region struct {
 // Bus is the 24 bit address space of the H8S/2000 as wired in the unit
 // (see FINDINGS.md section 5/11 and the Ghidra project).
 type Bus struct {
-	Regions []*Region
+	Regions      []*Region
+	presetSource string
 	// Dev maps an address window to a device handler; checked before regions.
 	Devs []*Dev
 	// OnWrite, when set, sees every CPU write (debug watch points).
@@ -162,7 +163,11 @@ func NewUnitBus(flashPath string) (*Bus, error) {
 	b := NewBus()
 	r := b.Add("flash", 0, 0x200000, false)
 	copy(r.Data, fl)
-	b.Add("style_rom", 0x200000, 0x100000, false)
+	styles := b.Add("style_rom", 0x200000, 0x100000, false)
+	b.presetSource, err = loadFactoryStyles(flashPath, r.Data, styles.Data)
+	if err != nil {
+		return nil, err
+	}
 	b.Add("sram_sys_user", 0x400000, 0x20000, true)
 	b.Add("ram2_buffer", 0x600000, 0x20000, true)
 	b.Add("onchip", 0xFF0000, 0x10000, true) // placeholder: internal RAM and register space, device handlers are layered on top in step 7

@@ -167,4 +167,61 @@ function recorder(raw) {
     'raw', 'cc 2 0 0', 'raw', 'cc 2 32 40', 'raw', 'pc 2 5', 'raw', 'mode 9 2', 'raw',   // volume is only raw
   ]);
 }
+// Deliver two notes in one poll, plus a third in a late poll. Their spacing
+// must follow the emulated CPU rather than the arrival time of either poll.
+{
+  const { QYSound } = require('./synth.js');
+  const sound = new QYSound(), { eng: engine, log } = recorder(), starts = [];
+  engine.ctx = { currentTime: 10 };
+  engine.noteOn = () => starts.push(engine.eventTime);
+  sound.parser.setEngine(engine);
+  function packet(events, head) {
+    const data = new Uint8Array(events.length * 9), view = new DataView(data.buffer);
+    events.forEach(([at, b], i) => { view.setBigUint64(9 * i, BigInt(at), true); data[9 * i + 8] = b; });
+    sound.feedTimed(data, head, 1000);
+  }
+  packet([[60, 0x90], [60, 60], [60, 100], [77, 64], [77, 90]], 80);
+  engine.ctx.currentTime += 0.033;
+  packet([[96, 67], [96, 100]], 100);
+  assert.deepStrictEqual(starts.map(t => Math.round((t - starts[0]) * 1000)), [0, 17, 36]);
+  // Chrome's UI thread stalls. It first delivers a response from before the stall,
+  // then a fresh one with all the beats that occurred while it was busy.
+  engine.ctx.currentTime += 0.118;
+  packet([[110, 68], [110, 100]], 115);
+  engine.ctx.currentTime += 0.003;
+  packet([[130, 69], [130, 100], [165, 70], [165, 100], [200, 71], [200, 100]], 225);
+  assert.deepStrictEqual(starts.map(t => Math.round((t - starts[0]) * 1000)), [0, 17, 36, 50, 70, 105, 140]);
+  // Even a stall longer than the buffer must deliver the entire late batch. Its
+  // note-offs and the next poll must still be spaced from their source timestamps.
+  engine.noteOff = () => starts.push(engine.eventTime);
+  engine.ctx.currentTime += 0.255;
+  packet([[240, 71], [240, 0], [280, 72], [280, 100], [330, 72], [330, 0]], 480);
+  engine.ctx.currentTime += 0.015;
+  packet([[490, 73], [490, 100]], 495);
+  const late = starts.slice(7);
+  assert.deepStrictEqual(late.map(t => Math.round((t - late[0]) * 1000)), [0, 40, 90, 250]);
+  assert.strictEqual(log.filter(e => e[0] === 'reset').length, 0);
+  // After a long stall, consume historical state without a burst of old notes.
+  engine.ctx.currentTime += 2;
+  packet([[510, 60], [510, 100], [2480, 64], [2480, 100]], 2490);
+  assert.strictEqual(starts.length, 12);
+
+  // Change the buffer while a steady stream of notes is already scheduled.
+  // Both directions must converge without a gap or a burst of simultaneous notes.
+  let head = 2490;
+  for (const target of [50, 500, 150]) {
+    sound.bufferMs = target;
+    const begin = starts.length;
+    for (let i = 0; i < 620; i++) {
+      head += 15;
+      engine.ctx.currentTime += 0.015;
+      packet([[head, 64], [head, 100]], head);
+    }
+    for (let i = begin + 1; i < starts.length; i++) {
+      const spacing = starts[i] - starts[i - 1];
+      assert.ok(spacing > 0.014 && spacing < 0.016);
+    }
+    assert.ok(Math.abs(starts.at(-1) - engine.ctx.currentTime - target / 1000) < 0.025);
+  }
+}
 console.log('synth parser: ok');

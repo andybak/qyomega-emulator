@@ -51,7 +51,7 @@ func NewMachine(flashPath string) (*Machine, error) {
 	m.Chip = AttachChip(c)
 	m.LCD = AttachLCD(b)
 	m.Keys = AttachKeys(b)
-	m.Sub = AttachSubPort(b)
+	m.Sub = AttachSubPort(b, c)
 	b.PCFunc = func() uint32 { return c.PC }
 	// The protected boot block configures the MIDI serial port before the main program
 	// starts (the program only toggles TIE in SCR1): SCI1 async, 31250 baud, RIE TE RE.

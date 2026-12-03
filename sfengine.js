@@ -71,6 +71,7 @@ export class SoundfontEngine {
     this.ensure(part);
     return true;
   }
+  get timing() { return { time: this.eventTime || 0 }; }
 
   // the mapper always sees what the unit says (so its state is right when sound starts), the
   // synthesizer only gets messages while the engine is running
@@ -78,17 +79,17 @@ export class SoundfontEngine {
     if (!this.synth || !this.enabled) return;
     for (const m of msgs) {
       this.ensure(m.part);
-      if (m.k === 'pc') this.synth.programChange(m.part, m.v);
-      else this.synth.controllerChange(m.part, m.n, m.v);
+      if (m.k === 'pc') this.synth.programChange(m.part, m.v, this.timing);
+      else this.synth.controllerChange(m.part, m.n, m.v, this.timing);
     }
   }
-  noteOn(part, note, vel) { if (this.live(part)) this.synth.noteOn(part, note, vel); }
-  noteOff(part, note) { if (this.live(part)) this.synth.noteOff(part, note); }
+  noteOn(part, note, vel) { if (this.live(part)) this.synth.noteOn(part, note, vel, this.timing); }
+  noteOff(part, note) { if (this.live(part)) this.synth.noteOff(part, note, this.timing); }
   program(part, v) { this.send(this.mapper.program(part, v)); }
   controller(part, cc, v) { this.send(this.mapper.controller(part, cc, v)); }
-  bend(part, v) { if (this.live(part)) this.synth.pitchWheel(part, v + 8192); }
+  bend(part, v) { if (this.live(part)) this.synth.pitchWheel(part, v + 8192, this.timing); }
   // bytes: the message body and its closing F7, without the F0 (the library adds that itself)
-  rawSysex(bytes) { if (this.synth && this.enabled) this.synth.systemExclusive(bytes); }
+  rawSysex(bytes) { if (this.synth && this.enabled) this.synth.systemExclusive(bytes, 0, this.timing); }
   partMode(part, v) { this.send(this.mapper.partMode(part, v)); }
   drumReset() {}
   reset() { this.mapper.reset(); if (this.synth) this.synth.stopAll(true); }

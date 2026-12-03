@@ -6,8 +6,8 @@ run time.
 
 | Folder | Package | Version | Licence | Source |
 | --- | --- | --- | --- | --- |
-| `spessasynth_lib/` | spessasynth_lib | 4.4.0 | Apache-2.0 | https://github.com/spessasus/spessasynth_lib |
-| `spessasynth_core/` | spessasynth_core | 4.4.1 | Apache-2.0 | https://github.com/spessasus/spessasynth_core |
+| `spessasynth_lib/` | spessasynth_lib | 4.4.10 | Apache-2.0 | https://github.com/spessasus/spessasynth_lib |
+| `spessasynth_core/` | spessasynth_core | 4.4.12 | Apache-2.0 | https://github.com/spessasus/spessasynth_core |
 | `fflate/` | fflate (`esm/browser.js`) | 0.8.3 | MIT | https://github.com/101arrowz/fflate |
 | `stb-vorbis/` | stb-vorbis | 0.0.6 | Apache-2.0 | https://github.com/spessasus/stb-vorbis.js |
 

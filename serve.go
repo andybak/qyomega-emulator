@@ -159,7 +159,6 @@ var indexHTML []byte
 //go:embed synth.js
 var synthJS []byte
 
-
 func (s *Server) handleSynth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -178,7 +177,15 @@ func (s *Server) handleTG(w http.ResponseWriter, r *http.Request) {
 	if q.Get("epoch") != strconv.Itoa(epoch) {
 		from = 0
 	}
-	data, next := s.m.Sub.Since(from)
+	var data []byte
+	var next uint64
+	if q.Get("timed") == "1" {
+		data, next = s.m.Sub.timedSince(from)
+		w.Header().Set("X-QY-Clock", strconv.FormatUint(s.m.CPU.Cycles, 10))
+		w.Header().Set("X-QY-Clock-Hz", strconv.Itoa(realTimeRate))
+	} else {
+		data, next = s.m.Sub.Since(from)
+	}
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -290,26 +297,28 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 }
 
 type statusJSON struct {
-	PC       string `json:"pc"`
-	Cycles   uint64 `json:"cycles"`
-	LCDCmds  int    `json:"lcdCommands"`
-	Halted   bool   `json:"halted"`
-	Error    string `json:"error,omitempty"`
-	LED      uint8  `json:"led"`
-	GfxArea  uint16 `json:"gfxArea"`
-	TextArea uint16 `json:"textArea"`
+	FactoryStyles string `json:"factoryStyles"`
+	PC            string `json:"pc"`
+	Cycles        uint64 `json:"cycles"`
+	LCDCmds       int    `json:"lcdCommands"`
+	Halted        bool   `json:"halted"`
+	Error         string `json:"error,omitempty"`
+	LED           uint8  `json:"led"`
+	GfxArea       uint16 `json:"gfxArea"`
+	TextArea      uint16 `json:"textArea"`
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	st := statusJSON{
-		PC:       fmt.Sprintf("%06X", s.m.CPU.PC),
-		Cycles:   s.m.CPU.Cycles,
-		LCDCmds:  s.m.LCD.Commands,
-		Halted:   s.m.CPU.Halted,
-		LED:      s.m.Keys.LED,
-		GfxArea:  s.m.LCD.GfxArea,
-		TextArea: s.m.LCD.TextArea,
+		FactoryStyles: s.m.Bus.presetSource,
+		PC:            fmt.Sprintf("%06X", s.m.CPU.PC),
+		Cycles:        s.m.CPU.Cycles,
+		LCDCmds:       s.m.LCD.Commands,
+		Halted:        s.m.CPU.Halted,
+		LED:           s.m.Keys.LED,
+		GfxArea:       s.m.LCD.GfxArea,
+		TextArea:      s.m.LCD.TextArea,
 	}
 	if s.err != nil {
 		st.Error = s.err.Error()
@@ -401,8 +410,9 @@ func loadMachine(fresh bool) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(snapshotFile); err == nil && !fresh {
-		if err := m.LoadSnapshot(snapshotFile); err != nil {
+	path := m.bootSnapshotPath()
+	if _, err := os.Stat(path); err == nil && !fresh {
+		if err := m.LoadSnapshot(path); err != nil {
 			fmt.Fprintln(os.Stderr, "snapshot:", err, "(booting from reset instead)")
 			if m, err = NewMachine(firmwarePath()); err != nil {
 				return nil, err
@@ -413,18 +423,18 @@ func loadMachine(fresh bool) (*Machine, error) {
 			if err := m.PowerCycle(m.BatteryRAM()); err != nil {
 				return nil, fmt.Errorf("power on: %w", err)
 			}
-			fmt.Println("memory restored from", snapshotFile, "and powered on")
+			fmt.Println("memory restored from", path, "and powered on")
 			return m, nil
 		}
 	}
-	fmt.Println("booting the firmware, this takes about 35 seconds (once, the result is saved in " + snapshotFile + ") ...")
+	fmt.Println("booting the firmware, this takes about 35 seconds (once, the result is saved in " + path + ") ...")
 	if err := bootAndDismissPopup(m); err != nil {
 		return nil, fmt.Errorf("boot stopped: %w", err)
 	}
-	if err := m.SaveSnapshot(snapshotFile); err != nil {
+	if err := m.SaveSnapshot(path); err != nil {
 		fmt.Fprintln(os.Stderr, "could not write the snapshot:", err)
 	} else {
-		fmt.Println("saved", snapshotFile)
+		fmt.Println("saved", path)
 	}
 	return m, nil
 }

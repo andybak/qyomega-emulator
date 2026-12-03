@@ -58,7 +58,7 @@ same. Everything runs on your machine; the server only answers on 127.0.0.1.
 | Main CPU | Emulated instruction by instruction (Renesas H8S/2600 core inside Yamaha's SWX00B chip). The firmware you see is Yamaha's own code, unmodified. |
 | On chip peripherals | Timers (TPU 0 to 2), serial ports (SCI 0 to 2, the MIDI ports), interrupt controller, A/D converter. Registers nothing has needed yet read back what was written and are reported. |
 | Board | T6963C style LCD controller, key matrix, indicator light latch, battery backed RAM (saved in a snapshot), the byte port to the sound CPU. |
-| Not modelled | The sound chip and the wave ROM, the SmartMedia card port, the guitar and mic inputs, timer channels 3 to 5. The factory style ROM contents are not in the firmware image, so preset styles are empty. |
+| Not modelled | The sound chip and the wave ROM, the SmartMedia card port, the guitar and mic inputs, timer channels 3 to 5. The firmware update omits the factory style data. |
 | Sound | Not the unit's own. The MIDI and XG bytes the main CPU sends the sound chip are played on a general purpose soundfont synthesizer (SpessaSynth). |
 | Timing | Approximate. The CPU is paced to about real time using an inferred clock of 16.9344 MHz at 3 clocks per instruction. It is not cycle accurate. |
 | Accuracy | Not yet measured against the real unit. It boots, takes keys, answers SysEx, plays patterns and draws the right screens, but a systematic comparison with recordings from the real hardware has not been done. |
@@ -105,6 +105,14 @@ identical to the one made by the toolkit's `re/build_image.py`. `../FINDINGS.md`
 update format. The first 64 KB of the real flash (the boot block) is never part of an update and
 is filled with 0xFF, so the emulator starts at the reset handler (0xDCEEA) instead of fetching the
 reset vector.
+
+### Numbered factory styles
+
+To use the QY70 patterns with QY100 firmware, run `python3 tools/build_qy70_presets.py /path/to/yamaha_qy70.zip` from the firmware directory and restart the emulator. The converter also accepts the raw XT34410 ROM. All 128 styles retain their QY70 slot numbers, six sections and phrase data. Select **PATTERN → 001 GoaTran1**, enable **SOUND**, and press **▶**. The emulator loads an original QY100 ROM pair first, then the QY70 bank, then the ShowCase excerpts.
+
+Put `QY75PH.BIN` (128 KiB) and `QY75STY.BIN` (1 MiB) beside the active firmware image and restart the emulator. A full flash dump that already contains the factory headers needs just `QY75STY.BIN`. The firmware reads these from its preset addresses when you select **001–128** in PATTERN. The page shows the loaded source under **Factory styles**.
+
+For the recovered ShowCase passages, `tools/build_showcase_presets.py` builds `showcase-excerpts.bin` from the local verified excerpt archive and the v1.37 update image (Python with `mido`). The resulting bank has 23 recorded sections across nine numbered presets. For example, **003 HardCore → Main A** loops the three bars heard in the demo. The pitches include the demo's chord changes. Some sections end where the demo changes pattern. The current capture archive includes all eight backing channels. Its drum-recovery.csv records the 66 hits recovered on a channel shared with the linear song. The original style's response to new chords is unknown. Original ROM files take precedence over this reconstruction. Each loaded ROM configuration has its own boot snapshot.
 
 The command line tools (`emu dis`, `emu run` and so on) do not have the setup screen: they stop and
 say so when the image is missing.

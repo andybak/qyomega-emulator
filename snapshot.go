@@ -186,7 +186,18 @@ func (m *Machine) state(s *snapIO) {
 }
 
 func (m *Machine) flashSum() uint32 {
-	return crc32.ChecksumIEEE(m.Bus.Regions[0].Data)
+	sum := crc32.ChecksumIEEE(m.Bus.Regions[0].Data)
+	if m.Bus.presetSource != "" {
+		sum = crc32.Update(sum, crc32.IEEETable, m.Bus.find(0x200000).Data)
+	}
+	return sum
+}
+
+func (m *Machine) bootSnapshotPath() string {
+	if m.Bus.presetSource != "" {
+		return fmt.Sprintf("boot-%08x.snap", m.flashSum())
+	}
+	return snapshotFile
 }
 
 // Snapshot returns the compressed machine state.

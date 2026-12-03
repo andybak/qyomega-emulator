@@ -5,10 +5,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"strconv"
 	"testing"
@@ -17,7 +17,7 @@ import (
 func TestSubPortSince(t *testing.T) {
 	sp := &SubPort{}
 	for _, b := range []byte{1, 2, 3, 4} {
-		sp.write(b)
+		sp.write(b, uint64(b)*10)
 	}
 	if d, next := sp.Since(0); !bytes.Equal(d, []byte{1, 2, 3, 4}) || next != 4 {
 		t.Fatalf("Since(0) = %v, %d", d, next)
@@ -31,7 +31,7 @@ func TestSubPortSince(t *testing.T) {
 	// old bytes are dropped but offsets stay absolute
 	big := &SubPort{}
 	for i := 0; i < 2*subPortKeep+10; i++ {
-		big.write(byte(i))
+		big.write(byte(i), uint64(i))
 	}
 	if big.base == 0 || len(big.buf) > 2*subPortKeep {
 		t.Fatalf("buffer not trimmed: base %d len %d", big.base, len(big.buf))
@@ -44,13 +44,7 @@ func TestSubPortSince(t *testing.T) {
 
 // A keyboard note reaches the sound CPU port as MIDI, the way the real main CPU sends it.
 func TestKeyboardNoteReachesSoundPort(t *testing.T) {
-	if _, err := os.Stat(snapshotFile); err != nil {
-		t.Skip("no boot.snap (make one with: emu serve --fresh)")
-	}
-	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
-		t.Fatal(err)
-	}
+	m := bootSnapshotMachine(t)
 	m.Run(2000000)
 	_, from := m.Sub.Since(0)
 	m.Keys.Press("k:C3", true)
@@ -70,7 +64,7 @@ func TestTGEndpoint(t *testing.T) {
 	ts := httptest.NewServer(s.Handler())
 	defer ts.Close()
 	for _, b := range []byte{0xF5, 0x01, 0x90, 0x3C, 0x70} {
-		m.Sub.write(b)
+		m.Sub.write(b, uint64(b)+1000)
 	}
 	get := func(q string) ([]byte, http.Header) {
 		resp, err := http.Get(ts.URL + "/tg?" + q)
@@ -86,8 +80,17 @@ func TestTGEndpoint(t *testing.T) {
 	if len(d) != 5 || h.Get("X-QY-Next") != "5" || h.Get("X-QY-Epoch") != "0" {
 		t.Fatalf("first poll: % X %v", d, h)
 	}
+	d, h = get("timed=1&epoch=0&from=2")
+	if len(d) != 27 || h.Get("X-QY-Next") != "5" || h.Get("X-QY-Clock-Hz") != strconv.Itoa(realTimeRate) {
+		t.Fatalf("timed poll returned %d bytes and headers %v", len(d), h)
+	}
+	for i, b := range []byte{0x90, 0x3c, 0x70} {
+		if d[9*i+8] != b || binary.LittleEndian.Uint64(d[9*i:]) != 1000+uint64(b) {
+			t.Fatalf("timed record %d: %x", i, d[9*i:9*i+9])
+		}
+	}
 	// with the right epoch only the new bytes
-	m.Sub.write(0x90)
+	m.Sub.write(0x90, 9999)
 	d, h = get("epoch=0&from=5")
 	if !bytes.Equal(d, []byte{0x90}) || h.Get("X-QY-Next") != "6" {
 		t.Fatalf("second poll: % X %v", d, h)

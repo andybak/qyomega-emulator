@@ -402,6 +402,11 @@
     <div class="group" style="margin:0 0 8px">
       <select id="voices" title="Voices: the built in synthesizer or a soundfont from the soundfonts folder" aria-label="Soundfont"></select>
     </div>
+    <label class="opt" for="playbackBuffer">Playback buffer <output id="bufferValue" for="playbackBuffer"></output></label>
+    <input id="playbackBuffer" type="range" min="50" max="500" step="10" aria-describedby="bufferHint">
+    <div class="hint" id="bufferHint">Raise it if the beat skips. Lower it for quicker key response.</div>
+    <h2 class="sect" style="margin-top:12px">Factory styles</h2>
+    <div id="factoryStyles"></div>
     <h2 class="sect" style="margin-top:12px">Debug</h2>
     <div id="info">starting</div>
   </div>
@@ -471,6 +476,9 @@
   async function status() {
     try {
       const st = await (await fetch('/status')).json();
+      document.getElementById('factoryStyles').textContent = st.factoryStyles === 'ShowCase excerpts'
+        ? 'ShowCase excerpts · 23 sections in presets 002, 003, 010, 020, 023, 026, 030, 068 and 073. Plays the chords heard in the demo.'
+        : st.factoryStyles || 'No phrase ROM loaded';
       info.textContent = 'pc ' + st.pc + '   instructions ' + (st.cycles / 1e6).toFixed(1) + 'M' + (st.error ? '   stopped: ' + st.error : '');
     } catch (e) { info.textContent = 'no connection'; }
   }
@@ -618,6 +626,22 @@
   })();
   // ---- sound: the bytes the unit sends its sound CPU, played on a generic synth (synth.js) ----
   const sound = new QYSynth.QYSound();
+  const bufferEl = document.getElementById('playbackBuffer'), bufferValue = document.getElementById('bufferValue');
+  try {
+    const saved = Number(localStorage.getItem('qyo.bufferMs'));
+    if (saved >= +bufferEl.min && saved <= +bufferEl.max) bufferEl.value = saved;
+    else bufferEl.value = sound.bufferMs;
+  } catch (e) { bufferEl.value = sound.bufferMs; }
+  function applyBuffer() {
+    sound.bufferMs = bufferEl.valueAsNumber;
+    bufferValue.value = sound.bufferMs + ' ms';
+    bufferEl.setAttribute('aria-valuetext', bufferValue.value);
+  }
+  applyBuffer();
+  bufferEl.addEventListener('input', applyBuffer);
+  bufferEl.addEventListener('change', () => {
+    try { localStorage.setItem('qyo.bufferMs', bufferEl.value); } catch (e) {}
+  });
   sound.start();   // always follows the stream, so voices and volumes are right when sound is switched on
   const soundBtn = document.getElementById('sound'), volEl = document.getElementById('vol'), voicesEl = document.getElementById('voices');
   const soundState = () => {

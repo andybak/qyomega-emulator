@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -73,16 +72,10 @@ func dataBlockHex() string {
 }
 
 func TestBulkBlocksAreNotWaitedOn(t *testing.T) {
-	if _, err := os.Stat(snapshotFile); err != nil {
-		t.Skip("no boot.snap (make one with: emu serve --fresh)")
-	}
 	if testing.Short() {
 		t.Skip("takes about 10 seconds")
 	}
-	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
-		t.Fatal(err)
-	}
+	m := bootSnapshotMachine(t)
 	s := NewServer(m)
 	go s.Run()
 	defer s.Stop()

@@ -157,25 +157,26 @@ var MIDIDeviceHandler = class MIDIDeviceHandler {
 	}
 	/**
 	* Initializes the connection to physical MIDI devices.
+	* @param requestSysEx If the System Exclusive access should be requested.
+	* If it is denied, the access without System Exclusive messages is requested instead.
 	* @returns The MIDI device handler.
 	* @throws Error If the MIDI devices fail to initialize or the Web MIDI API is not supported.
 	*/
-	static async createMIDIDeviceHandler() {
-		if (navigator.requestMIDIAccess) try {
-			const response = await navigator.requestMIDIAccess({
-				sysex: true,
+	static async createMIDIDeviceHandler(requestSysEx = true) {
+		if (!navigator.requestMIDIAccess) throw new Error("Web MIDI API is not supported.");
+		let access;
+		try {
+			access = await navigator.requestMIDIAccess({
+				sysex: requestSysEx,
 				software: true
 			});
-			SpessaLog.info("%cMIDI handler created!", ConsoleColors.recognized);
-			return new MIDIDeviceHandler(response);
 		} catch (error) {
-			SpessaLog.warn(`Could not get MIDI Devices:`, error);
-			throw error;
+			if (!requestSysEx) throw error;
+			SpessaLog.warn("System Exclusive MIDI access denied, retrying without it:", error);
+			access = await navigator.requestMIDIAccess({ software: true });
 		}
-		else {
-			SpessaLog.warn("Web MIDI API is not supported.");
-			throw new Error("Web MIDI API is not supported.");
-		}
+		SpessaLog.info("%cMIDI handler created!", ConsoleColors.recognized);
+		return new MIDIDeviceHandler(access);
 	}
 };
 // src/external_midi/web_midi_link.ts
@@ -187,6 +188,7 @@ var MIDIDeviceHandler = class MIDIDeviceHandler {
 * @group Web MIDI
 */
 var WebMIDILinkHandler = class {
+	listener;
 	/**
 	* Initializes support for [Web MIDI Link](https://www.g200kg.com/en/docs/webmidilink/).
 	*
@@ -195,15 +197,29 @@ var WebMIDILinkHandler = class {
 	* @param synth The synthesizer instance to connect the link to.
 	*/
 	constructor(synth) {
-		window.addEventListener("message", (msg) => {
+		this.listener = (msg) => {
 			if (typeof msg.data !== "string") return;
 			const data = msg.data.split(",");
-			if (data[0] !== "midi") return;
-			data.shift();
-			const midiData = data.map((byte) => Number.parseInt(byte, 16));
+			if (data[0] !== "midi" || data.length < 2) return;
+			const midiData = new Array(data.length - 1);
+			for (let i = 1; i < data.length; i++) {
+				const byte = Number.parseInt(data[i], 16);
+				if (!(byte >= 0 && byte <= 255)) {
+					SpessaLog.warn(`Invalid Web MIDI Link message: ${msg.data}`);
+					return;
+				}
+				midiData[i - 1] = byte;
+			}
 			synth.sendMessage(midiData);
-		});
+		};
+		window.addEventListener("message", this.listener);
 		SpessaLog.info("%cWeb MIDI Link handler created!", ConsoleColors.recognized);
+	}
+	/**
+	* Stops listening for Web MIDI Link messages.
+	*/
+	close() {
+		window.removeEventListener("message", this.listener);
 	}
 };
 // src/sequencer/midi_data.ts
@@ -245,11 +261,30 @@ var MIDIData = class MIDIData extends BasicMIDI {
 	* The byte length of the sound bank if it exists.
 	*/
 	embeddedSoundBankSize;
+	/**
+	* If the embedded sound bank is an SFe bank, for example the one of a converted tracker module.
+	* Writing such a bank as SF2 may lose data.
+	*/
+	embeddedSoundBankIsSFe;
 	constructor(mid) {
 		super();
 		super.copyMetadataFrom(mid);
 		this.tracks = mid.tracks.map((t) => new MIDIDataTrack(t));
-		this.embeddedSoundBankSize = mid instanceof MIDIData ? mid.embeddedSoundBankSize : mid?.embeddedSoundBank?.byteLength;
+		if (mid instanceof MIDIData || "embeddedSoundBankIsSFe" in mid) {
+			const data = mid;
+			this.embeddedSoundBankSize = data.embeddedSoundBankSize;
+			this.embeddedSoundBankIsSFe = data.embeddedSoundBankIsSFe;
+			return;
+		}
+		const bank = mid?.embeddedSoundBank;
+		this.embeddedSoundBankSize = bank?.byteLength;
+		let isSFe = false;
+		if (bank && bank.byteLength >= 12) {
+			const bytes = new Uint8Array(bank, 0, 12);
+			const text = (from) => String.fromCharCode(...bytes.subarray(from, from + 4));
+			isSFe = text(0) === "RIFS" || text(8).toLowerCase() === "sfen";
+		}
+		this.embeddedSoundBankIsSFe = isSFe;
 	}
 };
 // src/sequencer/default_sequencer_options.ts
@@ -511,6 +546,7 @@ var LibMIDIChannel = class {
 const DEFAULT_SYNTH_CONFIG = {
 	eventsEnabled: true,
 	convolverMode: false,
+	decodedSampleBudget: 1e400,
 	audioNodeCreators: void 0
 };
 // src/synthesizer/basic/sound_bank_manager.ts
@@ -552,7 +588,11 @@ var SoundBankManager = class {
 	set priorityOrder(newList) {
 		this.awaitResponse().catch(() => void 0);
 		this.sendToWorklet("rearrangeSoundBanks", newList);
-		this.soundBankList.sort((a, b) => newList.indexOf(a.id) - newList.indexOf(b.id));
+		const rank = (id) => {
+			const index = newList.indexOf(id);
+			return index === -1 ? newList.length : index;
+		};
+		this.soundBankList.sort((a, b) => rank(a.id) - rank(b.id));
 	}
 	/**
 	* Adds a new sound bank with a given ID to the list,
@@ -596,7 +636,7 @@ var SoundBankManager = class {
 			SpessaLog.warn("1 sound bank left. Aborting!");
 			return;
 		}
-		if (!this.soundBankList.some((s) => s.id === id)) {
+		if (this.soundBankList.every((s) => s.id !== id)) {
 			SpessaLog.warn(`No sound banks with id of "${id}" found. Aborting!`);
 			return;
 		}
@@ -723,6 +763,11 @@ var BasicSynthesizer = class {
 	* @internal
 	*/
 	coreResponseWaiters = /* @__PURE__ */ new Map();
+	/**
+	* Set once the synthesizer is destroyed.
+	* @internal
+	*/
+	destroyed = false;
 	renderingProgressTracker = /* @__PURE__ */ new Map();
 	/**
 	* Creates a new instance of a synthesizer.
@@ -746,7 +791,10 @@ var BasicSynthesizer = class {
 					convolverMode: synthConfig.convolverMode,
 					sampleRate: context.sampleRate,
 					initialTime: context.currentTime,
-					processorConfig: { eventsEnabled: synthConfig.eventsEnabled }
+					processorConfig: {
+						eventsEnabled: synthConfig.eventsEnabled,
+						decodedSampleBudget: synthConfig.decodedSampleBudget
+					}
 				}
 			});
 		} catch (error) {
@@ -816,6 +864,35 @@ var BasicSynthesizer = class {
 		this.worklet.disconnect(destinationNode, 0);
 		this.convolverNode?.disconnect(destinationNode);
 		return destinationNode;
+	}
+	/**
+	* Properly disposes of the synthesizer along with its audio nodes and the core.
+	* All pending operations (such as loading a sound bank) are rejected.
+	*
+	* > **Warning**
+	* >
+	* > Remember, you **MUST** call this method after you're done with the synthesizer!
+	* > Otherwise it will keep processing and the performance will greatly suffer.
+	*
+	* > **Note**
+	* >
+	* > For {@link WorkerSynthesizer}, the `Worker` itself is owned by you.
+	* > Terminate it after calling this method if it is no longer needed.
+	*/
+	destroy() {
+		if (this.destroyed) return;
+		this.post({
+			channelNumber: -1,
+			type: "destroyWorklet",
+			data: null
+		});
+		this.destroyed = true;
+		this.worklet.disconnect();
+		this.convolverNode?.disconnect();
+		const error = /* @__PURE__ */ new Error("The synthesizer has been destroyed.");
+		for (const waiters of this.coreResponseWaiters.values()) for (const waiter of waiters) waiter.reject(error);
+		this.coreResponseWaiters.clear();
+		this.renderingProgressTracker.clear();
 	}
 	/**
 	* Sets `spessasynth_core`'s log level in the processor.
@@ -1227,6 +1304,10 @@ var BasicSynthesizer = class {
 	*/
 	awaitCoreResponse(type) {
 		return new Promise((resolve, reject) => {
+			if (this.destroyed) {
+				reject(/* @__PURE__ */ new Error("The synthesizer has been destroyed."));
+				return;
+			}
 			let waiters = this.coreResponseWaiters.get(type);
 			if (!waiters) {
 				waiters = [];
@@ -1262,7 +1343,7 @@ var BasicSynthesizer = class {
 	* @internal
 	*/
 	async withProgress(type, progressFunction, task) {
-		if (this.renderingProgressTracker.get(type)) throw new Error(`Something is already being tracked for: ${type}!`);
+		if (this.renderingProgressTracker.has(type)) throw new Error(`Something is already being tracked for: ${type}!`);
 		this.renderingProgressTracker.set(type, progressFunction);
 		try {
 			return await task();
@@ -1275,34 +1356,38 @@ var BasicSynthesizer = class {
 	* @internal
 	*/
 	handleMessages(messages) {
-		for (const m of messages) switch (m.type) {
-			case "eventCall":
-				this.receiveEventCallback(m.data);
-				if (this._systemParameters.eventsEnabled) this.eventHandler.callEventInternal(m.data.type, m.data.data);
-				break;
-			case "sequencerReturn":
-				this.sequencers[m.data.id]?.(m.data);
-				break;
-			case "voiceCountChange": {
-				let total = 0;
-				for (let i = 0; i < m.data.length; i++) {
-					this.midiChannels[i].voiceCount = m.data[i];
-					total += m.data[i];
+		for (const m of messages) try {
+			switch (m.type) {
+				case "eventCall":
+					this.receiveEventCallback(m.data);
+					if (this._systemParameters.eventsEnabled) this.eventHandler.callEventInternal(m.data.type, m.data.data);
+					break;
+				case "sequencerReturn":
+					this.sequencers[m.data.id]?.(m.data);
+					break;
+				case "voiceCountChange": {
+					let total = 0;
+					for (let i = 0; i < m.data.length; i++) {
+						this.midiChannels[i].voiceCount = m.data[i];
+						total += m.data[i];
+					}
+					this._voiceCount = total;
+					break;
 				}
-				this._voiceCount = total;
-				break;
+				case "isFullyInitialized":
+					this.coreResponseWaiters.get(m.data.type)?.shift()?.resolve(m.data.data);
+					break;
+				case "coreResponseError":
+					this.coreResponseWaiters.get(m.data.type)?.shift()?.reject(m.data.error);
+					break;
+				case "soundBankError":
+					SpessaLog.warn(m.data);
+					this.eventHandler.callEventInternal("soundBankError", m.data);
+					break;
+				case "renderingProgress": this.renderingProgressTracker.get(m.data.type)?.(m.data.data);
 			}
-			case "isFullyInitialized":
-				this.coreResponseWaiters.get(m.data.type)?.shift()?.resolve(m.data.data);
-				break;
-			case "coreResponseError":
-				this.coreResponseWaiters.get(m.data.type)?.shift()?.reject(m.data.error);
-				break;
-			case "soundBankError":
-				SpessaLog.warn(m.data);
-				this.eventHandler.callEventInternal("soundBankError", m.data);
-				break;
-			case "renderingProgress": this.renderingProgressTracker.get(m.data.type)?.(m.data.data);
+		} catch (error) {
+			reportError(error);
 		}
 	}
 	addNewChannelInternal() {
@@ -1408,7 +1493,7 @@ var Sequencer = class {
 	/**
 	* Pending {@link Sequencer.getMIDI} calls, in the order they were requested.
 	*/
-	getMIDIWaiters = new Array();
+	pendingMIDIRequests = new Array();
 	highResTimeOffset = 0;
 	/**
 	* Absolute playback start time, based on the synth's time.
@@ -1636,7 +1721,7 @@ var Sequencer = class {
 	*/
 	async getMIDI() {
 		return new Promise((resolve, reject) => {
-			this.getMIDIWaiters.push({
+			this.pendingMIDIRequests.push({
 				resolve,
 				reject
 			});
@@ -1757,10 +1842,10 @@ var Sequencer = class {
 				this.callEventInternal("midiError", m.data);
 				break;
 			case "getMIDI":
-				this.getMIDIWaiters.shift()?.resolve(BasicMIDI.copyFrom(m.data));
+				this.pendingMIDIRequests.shift()?.resolve(BasicMIDI.copyFrom(m.data));
 				break;
 			case "getMIDIError":
-				this.getMIDIWaiters.shift()?.reject(m.data);
+				this.pendingMIDIRequests.shift()?.reject(m.data);
 				break;
 			case "metaEvent": {
 				const event = m.data.event;
@@ -1849,6 +1934,14 @@ var GSReverbCapture = class {
 	constructor(capture) {
 		this.capture = capture;
 	}
+	reset() {
+		this.character = 0;
+		this.delayFeedback = 0;
+		this.level = 64;
+		this.preDelayTime = 0;
+		this.preLowpass = 0;
+		this.time = 0;
+	}
 	getSnapshot() {
 		return {
 			character: this.character,
@@ -1858,6 +1951,14 @@ var GSReverbCapture = class {
 			preLowpass: this.preLowpass,
 			time: this.time
 		};
+	}
+	applySnapshot(snapshot) {
+		this.character = snapshot.character;
+		this.delayFeedback = snapshot.delayFeedback;
+		this.level = snapshot.level;
+		this.preDelayTime = snapshot.preDelayTime;
+		this.preLowpass = snapshot.preLowpass;
+		this.time = snapshot.time;
 	}
 	process(input, _outputLeft, _outputRight, _startIndex, sampleCount) {
 		const gain = this.level / 64;
@@ -1956,6 +2057,7 @@ var ReverbCapture = class {
 };
 // src/synthesizer/basic/basic_synthesizer_core.ts
 const SEQUENCER_SYNC_INTERVAL = 1;
+const VOICE_COUNT_SYNC_INTERVAL = 1 / 30;
 /**
 * The events that the main thread needs to mirror the synthesizer state.
 * They are sent even if the event system is disabled.
@@ -2010,6 +2112,7 @@ var BasicSynthesizerCore = class {
 	*/
 	destroyed = false;
 	lastSequencerSync = 0;
+	lastVoiceCountSync = 0;
 	/**
 	* A message queue for sending many messages in bulk as one.
 	* @internal
@@ -2076,22 +2179,22 @@ var BasicSynthesizerCore = class {
 			});
 			this.lastSequencerSync = t;
 		}
-		const c = this.synthesizer.midiChannels;
-		const cv = this.voiceCounts;
-		let updateChannels = false;
-		for (let i = 0; i < c.length; i++) {
-			updateChannels ||= c[i].voiceCount !== cv[i];
-			cv[i] = c[i].voiceCount;
+		if (t - this.lastVoiceCountSync >= VOICE_COUNT_SYNC_INTERVAL) {
+			this.lastVoiceCountSync = t;
+			const c = this.synthesizer.midiChannels;
+			const cv = this.voiceCounts;
+			let updateChannels = false;
+			for (let i = 0; i < c.length; i++) {
+				updateChannels ||= c[i].voiceCount !== cv[i];
+				cv[i] = c[i].voiceCount;
+			}
+			if (updateChannels) this.post({
+				type: "voiceCountChange",
+				currentTime: t,
+				data: cv
+			});
 		}
-		if (updateChannels) this.post({
-			type: "voiceCountChange",
-			currentTime: t,
-			data: cv
-		});
-		this.messageQueueActive = false;
-		if (this.messageQueue.length > 0) this.postInternal(this.messageQueue, this.messageQueueTransferable);
-		this.messageQueue.length = 0;
-		this.messageQueueTransferable.length = 0;
+		this.flushMessageQueue();
 	}
 	post(data, transfer) {
 		if (this.messageQueueActive) {
@@ -2174,6 +2277,21 @@ var BasicSynthesizerCore = class {
 	}
 	handleMessage(m) {
 		if (this.destroyed) return;
+		const wasActive = this.messageQueueActive;
+		this.messageQueueActive = true;
+		try {
+			this.processMessage(m);
+		} finally {
+			if (!wasActive) this.flushMessageQueue();
+		}
+	}
+	flushMessageQueue() {
+		this.messageQueueActive = false;
+		if (this.messageQueue.length > 0) this.postInternal(this.messageQueue, this.messageQueueTransferable);
+		this.messageQueue.length = 0;
+		this.messageQueueTransferable.length = 0;
+	}
+	processMessage(m) {
 		const channel = m.channelNumber;
 		let channelObject;
 		if (channel >= 0) {
@@ -2224,13 +2342,9 @@ var BasicSynthesizerCore = class {
 				if (!seq) return;
 				const seqMsg = m.data;
 				switch (seqMsg.type) {
-					default: break;
 					case "loadNewSongList":
 						try {
-							const songMap = seqMsg.data.map((s) => {
-								if ("duration" in s) return BasicMIDI.copyFrom(s);
-								return BasicMIDI.fromArrayBuffer(s.binary, s.fileName);
-							});
+							const songMap = seqMsg.data.map((s) => "duration" in s ? BasicMIDI.copyFrom(s) : BasicMIDI.fromArrayBuffer(s.binary, s.fileName));
 							seq.loadNewSongList(songMap);
 						} catch (error) {
 							SpessaLog.warn(error);
@@ -2305,13 +2419,13 @@ var BasicSynthesizerCore = class {
 				try {
 					const sfManager = this.synthesizer.soundBankManager;
 					const sfManMsg = m.data;
-					let font;
 					switch (sfManMsg.type) {
-						case "addSoundBank":
-							font = SoundBankLoader.fromArrayBuffer(sfManMsg.data.soundBankBuffer);
+						case "addSoundBank": {
+							const font = SoundBankLoader.fromArrayBuffer(sfManMsg.data.soundBankBuffer);
 							sfManager.addSoundBank(font, sfManMsg.data.id, sfManMsg.data.bankOffset);
 							this.postReady("soundBankManager", null);
 							break;
+						}
 						case "deleteSoundBank":
 							sfManager.deleteSoundBank(sfManMsg.data);
 							this.postReady("soundBankManager", null);
@@ -2587,6 +2701,11 @@ const DEFAULT_RMIDI_WRITE_OPTIONS = {
 	format: "sf2",
 	...DEFAULT_SF2_WRITE_OPTIONS
 };
+const DEFAULT_SFE_WRITE_OPTIONS = {
+	...DEFAULT_BANK_WRITE_OPTIONS,
+	rf64: false,
+	software: "SpessaSynth"
+};
 const DEFAULT_DLS_WRITE_OPTIONS = {
 	...DEFAULT_BANK_WRITE_OPTIONS,
 	software: "SpessaSynth"
@@ -2696,7 +2815,10 @@ var WorkerSynthesizer = class extends BasicSynthesizer {
 			initialTime: this.context.currentTime,
 			sampleRate: this.context.sampleRate,
 			convolverMode: synthConfig.convolverMode,
-			processorConfig: { eventsEnabled: synthConfig.eventsEnabled }
+			processorConfig: {
+				eventsEnabled: synthConfig.eventsEnabled,
+				decodedSampleBudget: synthConfig.decodedSampleBudget
+			}
 		}, [workerPort]);
 	}
 	/**
@@ -2738,6 +2860,16 @@ var WorkerSynthesizer = class extends BasicSynthesizer {
 	*/
 	async writeDLS(options = DEFAULT_DLS_WRITE_OPTIONS) {
 		return this.writeFile("writeDLS", fillWithDefaults(options, DEFAULT_DLS_WRITE_OPTIONS));
+	}
+	/**
+	* Writes an SFe file directly in the worker.
+	* This pauses the playback if it is playing.
+	*
+	* @param options Optional configuration for writing the SFe file.
+	* @returns The file array buffer and its suggested name.
+	*/
+	async writeSFe(options = DEFAULT_SFE_WRITE_OPTIONS) {
+		return this.writeFile("writeSFe", fillWithDefaults(options, DEFAULT_SFE_WRITE_OPTIONS));
 	}
 	/**
 	* Writes an SF2/SF3 file directly in the worker.
@@ -2827,7 +2959,7 @@ var WorkerSynthesizer = class extends BasicSynthesizer {
 			const convolverData = data.convolver;
 			const visual = data.visual.map((dryPair) => makeAudioBuffer(dryPair, sampleRate));
 			const output = makeAudioBuffer(data.output, sampleRate);
-			if (options.enableEffects && convolverData && this.convolverNode?.buffer) mergeStereoAudioBuffer(output, await this.renderConvolverBuffer(convolverData, sampleRate));
+			if (convolverData && options.enableEffects && this.convolverNode?.buffer) mergeStereoAudioBuffer(output, await this.renderConvolverBuffer(convolverData, sampleRate));
 			return {
 				visual,
 				output
@@ -2864,7 +2996,7 @@ var WorkerSynthesizer = class extends BasicSynthesizer {
 */
 function getBankToWrite(opts, modifiesSamples) {
 	const sf = this.getBank(opts);
-	if (!opts.trim && !modifiesSamples) return sf;
+	if (!modifiesSamples && !opts.trim) return sf;
 	const sfCopy = BasicSoundBank.copyFrom(sf);
 	if (opts.trim) {
 		const midi = this.sequencers[opts.sequencerID]?.midiData;
@@ -2931,25 +3063,41 @@ function writeDLSWorker(opts) {
 		bank: sf
 	};
 }
+function writeSFeWorker(opts) {
+	const sf = getBankToWrite.call(this, opts, false);
+	return {
+		binary: sf.writeSFe({
+			...opts,
+			progressFunction: (progress) => {
+				this.postProgress("workerSynthWriteFile", progress);
+				return Promise.resolve();
+			}
+		}),
+		bank: sf
+	};
+}
 // src/synthesizer/worker/write_rmi_worker.ts
 async function writeRMIDIWorker(opts) {
 	const midi = this.sequencers[opts.sequencerID]?.midiData;
 	if (!midi) throw new Error("No MIDI is loaded!");
-	let sf;
-	let sfBin;
-	if (opts.format === "sf2") {
-		const bin = await writeSF2Worker.call(this, opts);
-		sfBin = bin.binary;
-		sf = bin.bank;
-	} else {
-		const bin = writeDLSWorker.call(this, opts);
-		sfBin = bin.binary;
-		sf = bin.bank;
+	let written;
+	switch (opts.format) {
+		case "sf2":
+			written = await writeSF2Worker.call(this, opts);
+			break;
+		case "dls":
+			written = writeDLSWorker.call(this, opts);
+			break;
+		case "sfe": written = writeSFeWorker.call(this, {
+			...opts,
+			rf64: false
+		});
 	}
+	const { binary, bank } = written;
 	const mid = BasicMIDI.copyFrom(midi);
 	if (opts.applySnapshot) mid.applySnapshot(this.synthesizer.getSnapshot());
-	return mid.writeRMIDI(sfBin, {
-		soundBank: sf,
+	return mid.writeRMIDI(binary, {
+		soundBank: bank,
 		...opts
 	});
 }
@@ -3058,8 +3206,7 @@ var WorkerSynthesizerCore = class extends BasicSynthesizerCore {
 				const { sampleRate, options } = m.data;
 				this.runOffline("renderAudio", () => {
 					const rendered = renderAudioWorker.call(this, sampleRate, options);
-					const transferable = [];
-					for (const r of rendered.output) transferable.push(r.buffer);
+					const transferable = Array.from(rendered.output, (r) => r.buffer);
 					for (const d of rendered.visual) transferable.push(...d.map((c) => c.buffer));
 					if (rendered.convolver) for (const c of rendered.convolver) transferable.push(c.buffer);
 					this.postReady("renderAudio", rendered, transferable);
@@ -3099,12 +3246,23 @@ var WorkerSynthesizerCore = class extends BasicSynthesizerCore {
 				});
 				break;
 			}
+			case "writeSFe": {
+				const opts = m.data;
+				this.runOffline("workerSynthWriteFile", () => {
+					const data = writeSFeWorker.call(this, opts);
+					this.postReady("workerSynthWriteFile", {
+						binary: data.binary,
+						fileName: data.bank.soundBankInfo.name + ".sf4"
+					}, [data.binary]);
+				});
+				break;
+			}
 			default: super.handleMessage(m);
 		}
 	}
 	getBank(opts) {
 		const embedded = this.sequencers[opts.sequencerID]?.midiData?.embeddedSoundBank;
-		const sf = opts.writeEmbeddedSoundBank && embedded ? SoundBankLoader.fromArrayBuffer(embedded) : this.synthesizer.soundBankManager.soundBankList.find((b) => b.id === opts.bankID)?.soundBank;
+		const sf = embedded && opts.writeEmbeddedSoundBank ? SoundBankLoader.fromArrayBuffer(embedded) : this.synthesizer.soundBankManager.soundBankList.find((b) => b.id === opts.bankID)?.soundBank;
 		if (!sf) {
 			const e = /* @__PURE__ */ new Error(`${opts.bankID} does not exist in the sound bank list!`);
 			this.post({
@@ -3256,23 +3414,6 @@ var WorkletSynthesizer = class extends BasicSynthesizer {
 			splitter.connect(merger, 1, i * 2 + 1);
 		}
 		return merger;
-	}
-	/**
-	* Properly disposes of the synthesizer along with its worklet.
-	*
-	* > **Warning**
-	* >
-	* > Remember, you **MUST** call this method after you're done with the synthesizer!
-	* > Otherwise it will keep processing and the performance will greatly suffer.
-	*/
-	destroy() {
-		this.post({
-			channelNumber: -1,
-			type: "destroyWorklet",
-			data: null
-		});
-		this.worklet.disconnect();
-		this.convolverNode?.disconnect();
 	}
 	stripConvolverFromSnapshot(snapshot) {
 		if (!snapshot) return void 0;

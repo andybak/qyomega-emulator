@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -59,13 +58,7 @@ func TestSysexEndpointRefusals(t *testing.T) {
 // Bulk mode OFF used to leave the firmware in a loop waiting for the event counter at
 // 0x409B35, which only the TPU2 tick handler drains, and the unit never answered again.
 func TestTransferAfterBulkModeOff(t *testing.T) {
-	if _, err := os.Stat(snapshotFile); err != nil {
-		t.Skip("no boot.snap (make one with: emu serve --fresh)")
-	}
-	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
-		t.Fatal(err)
-	}
+	m := bootSnapshotMachine(t)
 	on := []byte{0xF0, 0x43, 0x10, 0x5F, 0x10, 0x00, 0x00, 0x01, 0xF7}
 	off := []byte{0xF0, 0x43, 0x10, 0x5F, 0x10, 0x00, 0x00, 0x00, 0xF7}
 	req := []byte{0xF0, 0x43, 0x20, 0x5F, 0x13, 0x00, 0x00, 0xF7}
@@ -97,13 +90,7 @@ func TestTransferAfterBulkModeOff(t *testing.T) {
 // The restored boot snapshot answers bulk mode ON (echo) and a SETUP dump request
 // through the HTTP endpoint, as the toolkit would. Needs boot.snap; skipped without it.
 func TestSysexEndpointSetupDump(t *testing.T) {
-	if _, err := os.Stat(snapshotFile); err != nil {
-		t.Skip("no boot.snap (make one with: emu snap 130000000 boot.snap)")
-	}
-	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
-		t.Fatal(err)
-	}
+	m := bootSnapshotMachine(t)
 	s := NewServer(m)
 	go s.Run()
 	defer s.Stop()

@@ -6,7 +6,6 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 )
@@ -30,13 +29,7 @@ func waitFor(t *testing.T, s *Server, what string, cond func() bool) {
 // let go, and the memory is kept, so there is no Factory Set popup. ?factory=1 blanks the
 // memory, which makes the firmware run Factory Set and wait for a key.
 func TestResetEndpoint(t *testing.T) {
-	if _, err := os.Stat(snapshotFile); err != nil {
-		t.Skip("no boot.snap (make one with: emu serve --fresh)")
-	}
-	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
-		t.Fatal(err)
-	}
+	m := bootSnapshotMachine(t)
 	s := NewServer(m)
 	go s.Run()
 	defer s.Stop()

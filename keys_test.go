@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"testing"
 )
 
@@ -12,6 +13,17 @@ func newTestMachine(t *testing.T) *Machine {
 	t.Helper()
 	m, err := NewMachine(testFirmware(t))
 	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func bootSnapshotMachine(t *testing.T) *Machine {
+	t.Helper()
+	m := newTestMachine(t)
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); os.IsNotExist(err) {
+		t.Skip("no boot snapshot for this configuration (make one with: emu serve --fresh)")
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	return m

@@ -34,7 +34,7 @@ func TestExploreCompleted(t *testing.T) {
 	}
 	for si, seq := range seqs {
 		m := newTestMachine(t)
-		if err := m.LoadSnapshot(snapshotFile); err != nil {
+		if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 			t.Fatal(err)
 		}
 		show := func(tag string) {
@@ -87,7 +87,7 @@ func TestExploreKeyCodes(t *testing.T) {
 	os.MkdirAll("keyshots", 0o755)
 	for code := 0; code < 0x38; code++ {
 		m := newTestMachine(t)
-		if err := m.LoadSnapshot(snapshotFile); err != nil {
+		if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 			t.Fatal(err)
 		}
 		if err := m.Keys.PressCode(uint8(code), true); err != nil {
@@ -110,7 +110,7 @@ func TestExploreSlowKeys(t *testing.T) {
 	}
 	for _, code := range []uint8{0x33, 0x13, 0x0A, 0x09, 0x0B} {
 		m := newTestMachine(t)
-		if err := m.LoadSnapshot(snapshotFile); err != nil {
+		if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 			t.Fatal(err)
 		}
 		before := m.LCD.Cmds
@@ -151,7 +151,7 @@ func TestExploreKeyPaths(t *testing.T) {
 	}
 	load := func() *Machine {
 		m := newTestMachine(t)
-		if err := m.LoadSnapshot(snapshotFile); err != nil {
+		if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 			t.Fatal(err)
 		}
 		return m
@@ -197,7 +197,7 @@ func TestExploreInMenu(t *testing.T) {
 	var base string
 	for code := 0; code < 0x38; code++ {
 		m := newTestMachine(t)
-		if err := m.LoadSnapshot(snapshotFile); err != nil {
+		if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 			t.Fatal(err)
 		}
 		tap(m, 0x09)
@@ -241,7 +241,7 @@ func TestExplorePatternTempo(t *testing.T) {
 		t.Skip()
 	}
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	find := func(tag string) {
@@ -268,7 +268,7 @@ func TestExplorePatternRAM(t *testing.T) {
 		t.Skip()
 	}
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	dump := func(tag string, a uint32, n int) {
@@ -296,7 +296,7 @@ func TestExplorePatternUnmapped(t *testing.T) {
 		t.Skip()
 	}
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	m.Bus.Unmapped = nil
@@ -315,7 +315,7 @@ func TestExploreHeaderWriter(t *testing.T) {
 		t.Skip()
 	}
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	n := 0
@@ -392,7 +392,7 @@ func TestExploreWarmBoot(t *testing.T) {
 		t.Skip()
 	}
 	old := newTestMachine(t)
-	if err := old.LoadSnapshot(snapshotFile); err != nil {
+	if err := old.LoadSnapshot(old.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	m := newTestMachine(t)
@@ -415,7 +415,7 @@ func TestExplorePlay(t *testing.T) {
 		t.Skip()
 	}
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	tap := func(code uint8) {
@@ -448,7 +448,7 @@ func TestExploreTicks(t *testing.T) {
 		t.Skip()
 	}
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	show := func(tag string) {
@@ -479,7 +479,7 @@ func TestExplorePlayFrames(t *testing.T) {
 	}
 	os.MkdirAll("playshots", 0o755)
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	tap := func(code uint8) {
@@ -502,7 +502,7 @@ func TestExploreTGWrites(t *testing.T) {
 		t.Skip()
 	}
 	m := newTestMachine(t)
-	if err := m.LoadSnapshot(snapshotFile); err != nil {
+	if err := m.LoadSnapshot(m.bootSnapshotPath()); err != nil {
 		t.Fatal(err)
 	}
 	type wr struct {
