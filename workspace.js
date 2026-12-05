@@ -56,14 +56,14 @@
         </aside>
         <div class="performance-body">
           <section class="section-panel" aria-label="Pattern sections"><div class="section-heading"><h2>Sections</h2><span id="ws-transition">Changes on the next bar</span></div><div id="ws-sections"></div></section>
-          <section class="mixer-panel" aria-label="Pattern tracks">
-            <div class="mixer-heading"><h2>Tracks</h2><div id="ws-scenes" aria-label="Mute scenes"></div><button type="button" id="ws-store-scene" aria-pressed="false">Store mutes</button><button type="button" id="ws-clear-solos">Clear solos</button></div>
-            <div id="ws-tracks"></div>
-          </section>
           <section class="harmony-panel" aria-label="Chords">
             <div class="chord-heading"><h2>Chord</h2><strong id="ws-current-chord">—</strong><span id="ws-chord-pending"></span></div>
             <div class="chord-input"><div id="ws-roots" aria-label="Chord root"></div><select id="ws-chord-type" aria-label="Chord type"></select><button type="button" id="ws-chord-apply">Play chord</button></div>
             <div class="pad-heading"><span>Chord pads</span><button type="button" id="ws-store-pad" aria-pressed="false">Store chord</button></div><div id="ws-pads"></div>
+          </section>
+          <section class="mixer-panel" aria-label="Pattern tracks">
+            <div class="mixer-heading"><h2>Tracks</h2><div id="ws-scenes" aria-label="Mute scenes"></div><button type="button" id="ws-store-scene" aria-pressed="false">Store mutes</button><button type="button" id="ws-clear-solos">Clear solos</button></div>
+            <div id="ws-tracks"></div>
           </section>
         </div>
       </div>
