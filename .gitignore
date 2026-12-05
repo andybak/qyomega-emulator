@@ -4,6 +4,9 @@
 boot.snap
 *.snap
 
+# Local exports containing the QY70 ROM phrases
+/QY70 counterparts for 73 QY100 styles.zip
+
 # build output
 *.exe
 *.exe~
