@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -281,7 +280,9 @@ func (s *Server) performanceField(cursor uint16) {
 // Fill the same numeric editor used by Shift + number, then let the
 // firmware's Enter handler validate and apply the value to the selected field.
 func (s *Server) performanceNumber(ctx context.Context, value int) error {
-	digits := strconv.Itoa(value)
+	// The native editor has three positions, right-aligned. Preserve all three
+	// for shorter values so the tempo handler never consumes a trailing blank.
+	digits := fmt.Sprintf("%03d", value)
 	s.mu.Lock()
 	s.m.Bus.Write8(0x4084FC, byte(len(digits)))
 	for i := 0; i < 6; i++ {

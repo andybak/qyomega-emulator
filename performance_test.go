@@ -72,9 +72,11 @@ func TestPerformanceWorkflow(t *testing.T) {
 	if st.Tracks[3].Pan != 80 {
 		t.Fatalf("bass pan is %d", st.Tracks[3].Pan)
 	}
-	st = command(performanceCommand{Action: "tempo", Value: 120})
-	if st.Tempo != 120 {
-		t.Fatalf("tempo is %f", st.Tempo)
+	for _, bpm := range []int{25, 30, 60, 80, 90, 99, 100, 120, 300, 120} {
+		st = command(performanceCommand{Action: "tempo", Value: bpm})
+		if st.Tempo != float64(bpm) {
+			t.Fatalf("tempo requested %d, got %f", bpm, st.Tempo)
+		}
 	}
 	st = command(performanceCommand{Action: "play"})
 	if !st.Playing {
