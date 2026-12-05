@@ -467,6 +467,7 @@
   const info = document.getElementById('info');
   let busy = false;
   function frame() {
+    if (document.documentElement.dataset.view === 'workspace' && !document.getElementById('ws-reference')?.open) return;
     if (busy) return;
     busy = true;
     const next = new Image();
@@ -628,6 +629,7 @@
   })();
   // ---- sound: the bytes the unit sends its sound CPU, played on a generic synth (synth.js) ----
   const sound = new QYSynth.QYSound();
+  window.QYPanel = { sound };
   const bufferEl = document.getElementById('playbackBuffer'), bufferValue = document.getElementById('bufferValue');
   try {
     const saved = Number(localStorage.getItem('qyo.bufferMs'));

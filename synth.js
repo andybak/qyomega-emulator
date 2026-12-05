@@ -96,6 +96,7 @@
     message(status, d) {
       const part = Math.min(NPARTS - 1, (status & 15) + this.port * 16);
       const type = status >> 4;
+      if (type === 0x9 && d[1] > 0 && this.onNote) this.onNote(part);
       if (!this.replaying) {
         // notes are not state; "all notes off" and "all sound off" are not either
         if (type === 0xC) this.remember('pc:' + part, { kind: 'ch', status, data: d.slice(), part });

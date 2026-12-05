@@ -1,137 +1,327 @@
-// Copyright (C) 2026 Andrew Baker.
 // SPDX-License-Identifier: GPL-3.0-only. See LICENSE and NOTICE.md.
-
 (() => {
-  // Move the existing controls between layouts. Their listeners, audio engine,
-  // live display and file transfers keep running throughout the switch.
+  const SECTIONS = ['Intro', 'Main A', 'Main B', 'Fill AB', 'Fill BA', 'Ending', 'Blank'];
+  const ROOTS = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+  const TYPES = ['maj7', 'maj', '6', 'm7(11)', 'maj7(9)', 'add9', 'm', 'm6', 'm7', 'm7♭5', 'mMaj7', 'm7(9)', 'madd9', '7', '7♯5', '7♭9', '7(9)', '7♯9', '7♯11', '7♭13', '7(13)', '7sus4', 'sus4', 'dim', 'aug', '6(9)', '7♭5'];
+  const TRACKS = ['Drums 1', 'Drums 2', 'Percussion', 'Bass', 'Chord 1', 'Chord 2', 'Chord 3', 'Chord 4'];
+  const initial = {
+    favorites: [], setlist: [], keepTempo: false,
+    pads: [[0, 1], [5, 1], [7, 1], [9, 6], [2, 6], [4, 6], [7, 13], [0, 6]],
+    scenes: [{name:'Full', mask:0}, {name:'Rhythm', mask:240}, {name:'Drums', mask:248}, {name:'Break', mask:255}],
+  };
+  let prefs = structuredClone(initial);
+  try {
+    const saved = JSON.parse(localStorage.getItem('qyo.performance') || 'null');
+    if (saved) {
+      for (const key of ['favorites', 'setlist']) if (Array.isArray(saved[key])) prefs[key] = saved[key].filter(n => Number.isInteger(n) && n >= 1 && n <= 128);
+      prefs.keepTempo = saved.keepTempo === true;
+      if (Array.isArray(saved.pads) && saved.pads.length === 8 && saved.pads.every(p => Array.isArray(p) && p[0]>=0 && p[0]<12 && p[1]>=0 && p[1]<TYPES.length)) prefs.pads = saved.pads;
+      if (Array.isArray(saved.scenes) && saved.scenes.length === 4 && saved.scenes.every(s => Number.isInteger(s.mask) && s.mask>=0 && s.mask<=255)) prefs.scenes = saved.scenes;
+    }
+  } catch (_) {}
+  const save = () => { try { localStorage.setItem('qyo.performance', JSON.stringify(prefs)); } catch (_) {} };
+  const chordName = (root, type) => ROOTS[root] + (type === 1 ? '' : (TYPES[type] || ''));
+  const number = n => String(n).padStart(3, '0');
+  const button = (label, action) => {
+    const el = document.createElement('button');
+    el.type = 'button'; el.textContent = label;
+    if (action) el.addEventListener('click', action);
+    return el;
+  };
+
   function initialize() {
     const root = document.documentElement;
     const classic = document.querySelector('main');
+    classic.id = 'classic';
     const header = document.createElement('header');
     header.className = 'view-header';
-    header.innerHTML = `
-      <span class="workspace-title">QYΩ <span>Sequencer</span></span>
-      <nav aria-label="Interface">
-        <button type="button" data-view="workspace" aria-pressed="false">Workspace</button>
-        <button type="button" data-view="classic" aria-pressed="false">Original panel</button>
-      </nav>`;
-    // Let keyboard activation operate the view buttons without also sending
-    // Play or Enter to the emulated panel.
-    for (const type of ['keydown', 'keyup']) {
-      header.addEventListener(type, event => {
-        if (event.code === 'Space' || event.code === 'Enter') event.stopPropagation();
-      });
-    }
+    header.innerHTML = `<span class="workspace-title">QYΩ <span>Pattern performance</span></span><nav aria-label="Interface"><button type="button" data-view="workspace">Performance</button><button type="button" data-view="classic">Original panel</button></nav>`;
     const workspace = document.createElement('main');
     workspace.id = 'workspace';
-    workspace.hidden = true;
     workspace.innerHTML = `
-      <section class="workspace-transport" aria-label="Transport">
-        <div class="workspace-controls" id="ws-transport"></div>
-        <div class="workspace-controls" id="ws-modes"></div>
-      </section>
-      <div class="workspace-columns">
-        <section class="workspace-display" aria-label="Sequencer display">
-          <div id="ws-screen"></div>
-          <div id="ws-functions" aria-label="Display function keys"></div>
-        </section>
-        <section class="workspace-navigation" aria-labelledby="ws-navigation-title">
-          <h2 id="ws-navigation-title">Navigate & edit</h2>
-          <div class="workspace-controls" id="ws-pages"></div>
-          <div class="workspace-arrows" id="ws-arrows"></div>
-          <div class="workspace-controls" id="ws-values"></div>
-          <div class="workspace-controls" id="ws-confirm"></div>
-        </section>
-        <section class="workspace-audio" aria-labelledby="ws-audio-title">
-          <h2 id="ws-audio-title">Audio & device</h2>
-          <div id="ws-audio"></div>
-        </section>
+      <div class="performance-top">
+        <div class="now-pattern"><span id="ws-number">—</span><div><h1 id="ws-name">Connecting…</h1><p id="ws-position">Pattern mode</p></div></div>
+        <div class="transport"><button type="button" id="ws-play">▶ Play</button><button type="button" id="ws-stop">■ Stop</button></div>
+        <div class="tempo-control"><label for="ws-tempo">BPM</label><input type="number" id="ws-tempo" min="25" max="300" step="1"><button type="button" id="ws-tap">Tap</button><label class="tempo-lock"><input type="checkbox" id="ws-lock"> Keep tempo</label></div>
+        <div class="master-audio"><label>Sound <span id="ws-sound"></span></label><label for="vol">Master <span id="ws-master"></span></label></div>
       </div>
-      <section class="workspace-keyboard" aria-labelledby="ws-keyboard-title">
-        <div class="workspace-keyboard-heading">
-          <h2 id="ws-keyboard-title">Keyboard & chords</h2>
-          <div class="workspace-controls" id="ws-octaves"></div>
+      <p id="ws-message" role="status" aria-live="polite"></p>
+      <div class="performance-layout">
+        <aside class="pattern-browser" aria-label="Pattern browser">
+          <div class="browser-heading"><h2>Patterns</h2><button type="button" id="ws-favorites" aria-pressed="false" title="Show favorites">★</button></div>
+          <input type="search" id="ws-search" placeholder="Find a pattern…" aria-label="Find a pattern">
+          <div id="ws-patterns" class="pattern-list"></div>
+          <div class="setlist-heading"><h2>Setlist</h2><button type="button" id="ws-add-current" title="Add current pattern to setlist">+ Current</button></div>
+          <div id="ws-setlist"></div>
+        </aside>
+        <div class="performance-body">
+          <section class="section-panel" aria-label="Pattern sections"><div class="section-heading"><h2>Sections</h2><span id="ws-transition">Changes on the next bar</span></div><div id="ws-sections"></div></section>
+          <section class="mixer-panel" aria-label="Pattern tracks">
+            <div class="mixer-heading"><h2>Tracks</h2><div id="ws-scenes" aria-label="Mute scenes"></div><button type="button" id="ws-store-scene" aria-pressed="false">Store mutes</button><button type="button" id="ws-clear-solos">Clear solos</button></div>
+            <div id="ws-tracks"></div>
+          </section>
+          <section class="harmony-panel" aria-label="Chords">
+            <div class="chord-heading"><h2>Chord</h2><strong id="ws-current-chord">—</strong><span id="ws-chord-pending"></span></div>
+            <div class="chord-input"><div id="ws-roots" aria-label="Chord root"></div><select id="ws-chord-type" aria-label="Chord type"></select><button type="button" id="ws-chord-apply">Play chord</button></div>
+            <div class="pad-heading"><span>Chord pads</span><button type="button" id="ws-store-pad" aria-pressed="false">Store chord</button></div><div id="ws-pads"></div>
+          </section>
         </div>
-        <div id="ws-sections" aria-label="Section key labels"></div>
-        <div id="ws-keyboard"></div>
-      </section>`;
+      </div>
+      <details id="ws-reference"><summary>Original display & controls</summary><div id="ws-panel"></div></details>
+      <details id="ws-settings"><summary>Audio settings, files & MIDI</summary><div id="ws-device"></div><div id="ws-settings-content"></div></details>`;
     document.body.insertBefore(header, classic);
     document.body.insertBefore(workspace, classic);
-
+    const get = id => document.getElementById(id);
     const moves = [];
-    const labels = [];
     function move(element, target) {
       const marker = document.createComment('original control position');
       element.before(marker);
-      moves.push({ element, marker, target: document.getElementById(target) });
+      moves.push({element, marker, target:get(target)});
     }
-    function controls(target, names) {
-      for (const [name, label] of names) {
-        const element = document.querySelector(`[data-key="${name}"]`);
-        if (!element) continue;
-        const original = Array.from(element.childNodes);
-        const caption = document.createElement('span');
-        caption.textContent = label;
-        labels.push({ element, original, caption });
-        element.setAttribute('aria-label', ['UP', 'DOWN', 'LEFT', 'RIGHT'].includes(name) ? name.toLowerCase() : label);
-        move(element, target);
-      }
+    const stageCard = classic.firstElementChild;
+    move(get('sound'), 'ws-sound');
+    move(get('vol'), 'ws-master');
+    move(get('reset').closest('.strow'), 'ws-device');
+    move(get('factory').closest('.strow'), 'ws-device');
+    move(stageCard, 'ws-panel');
+    for (const element of Array.from(classic.children)) {
+      if (element !== stageCard) move(element, 'ws-settings-content');
     }
-    controls('ws-transport', [['TOP', 'Return to start'], ['STOP', 'Stop'], ['PLAY', 'Play'], ['REC', 'Record'], ['BWD', 'Rewind'], ['FWD', 'Forward']]);
-    controls('ws-modes', [['PATTERN', 'Pattern'], ['SONG', 'Song']]);
-    controls('ws-functions', [['F1', 'F1'], ['F2', 'F2'], ['F3', 'F3'], ['F4', 'F4']]);
-    controls('ws-pages', [['PARAM', 'Parameters'], ['MENU', 'Menu'], ['CARD', 'Card'], ['AMP', 'Amp simulator']]);
-    controls('ws-arrows', [['UP', '↑'], ['LEFT', '←'], ['DOWN', '↓'], ['RIGHT', '→']]);
-    controls('ws-values', [['DEC/NO', '− Decrease / No'], ['INC/YES', '+ Increase / Yes']]);
-    controls('ws-confirm', [['SHIFT', 'Shift'], ['EXIT', 'Exit'], ['ENTER', 'Enter']]);
-    controls('ws-octaves', [['OCT DOWN', 'Octave −'], ['OCT UP', 'Octave +']]);
-    move(document.getElementById('lcdwrap'), 'ws-screen');
-    move(document.getElementById('piano'), 'ws-keyboard');
-    move(document.getElementById('soundtab'), 'ws-audio');
-
-    const sections = ['Intro', 'Main A', 'Main B', 'Fill AB', 'Fill BA', 'Ending', 'Blank'];
-    const notes = ['E2', 'F2', 'Gb2', 'G2', 'Ab2', 'A2', 'Bb2', 'B2', 'C3', 'Db3', 'D3', 'Eb3', 'E3', 'F3', 'Gb3', 'G3', 'Ab3', 'A3', 'Bb3', 'B3', 'C4', 'Db4', 'D4', 'Eb4', 'E4'];
-    let white = 0;
-    for (const note of notes) {
-      const key = document.querySelector(`[data-key="k:${note}"]`);
-      if (!key) continue;
-      const black = note.includes('b');
-      key.style.setProperty('--key-left', `${(black ? white - 0.35 : white) / 15 * 100}%`);
-      key.style.setProperty('--key-width', `${(black ? 0.7 : 1) / 15 * 100}%`);
-      key.setAttribute('aria-label', note);
-      if (!black) white++;
-    }
-    for (const section of sections) {
-      const label = document.createElement('span');
-      label.textContent = section;
-      document.getElementById('ws-sections').append(label);
-    }
-
-    const views = header.querySelectorAll('[data-view]');
     function selectView(view) {
       const modern = view === 'workspace';
-      for (const { element, marker, target } of moves) {
-        if (modern) target.append(element);
-        else marker.after(element);
-      }
-      for (const { element, original, caption } of labels) {
-        if (modern) {
-          element.replaceChildren(caption);
-          const shortcut = original.find(node => node.nodeType === 1 && node.classList.contains('kb'));
-          if (shortcut) element.append(shortcut);
-        } else element.replaceChildren(...original);
+      // Restore nested nodes before their parent cards.
+      for (const {element, marker, target} of moves) {
+        if (modern) target.append(element); else marker.after(element);
       }
       root.dataset.view = view;
       workspace.hidden = !modern;
-      for (const button of views) button.setAttribute('aria-pressed', String(button.dataset.view === view));
-      const url = new URL(location.href);
-      url.searchParams.set('view', view);
-      history.replaceState(null, '', url);
+      classic.hidden = modern;
+      for (const el of header.querySelectorAll('[data-view]')) el.setAttribute('aria-pressed', String(el.dataset.view===view));
+      const url = new URL(location.href); url.searchParams.set('view', view); history.replaceState(null, '', url);
     }
-    for (const button of views) button.addEventListener('click', () => selectView(button.dataset.view));
+    for (const el of header.querySelectorAll('[data-view]')) el.addEventListener('click', () => selectView(el.dataset.view));
     const query = new URLSearchParams(location.search);
-    selectView(query.get('view') === 'classic' || query.has('ad') ? 'classic' : 'workspace');
+    selectView(query.get('view')==='classic'||query.has('ad') ? 'classic' : 'workspace');
+    // Form controls keep their normal keyboard behavior, including Enter and Space.
+    for (const container of [header, workspace]) {
+      for (const name of ['keydown', 'keyup']) container.addEventListener(name, event => {
+        if (!event.target.closest('#ws-panel') && event.target.closest('button,input,select,textarea,summary')) event.stopPropagation();
+      });
+    }
+
+    let state = null, patterns = [], favoritesOnly = false, storePad = false, storeScene = false;
+    let lastSection = null, lastPattern = null, selectedRoot = 0, selectedType = 1;
+    let queue = Promise.resolve(), fetching = false, pending = 0, lastError = '';
+    const trackElements = [];
+    const noteTimes = Array(32).fill(0);
+    if (window.QYPanel) window.QYPanel.sound.parser.onNote = part => { noteTimes[part] = performance.now(); };
+    const message = text => { get('ws-message').textContent = text; };
+    function command(data, element) {
+      pending++;
+      if (element) element.disabled = true;
+      workspace.setAttribute('aria-busy', 'true');
+      message('Applying…');
+      const request = queue.catch(() => {}).then(async () => {
+        const response = await fetch('/performance', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+        if (!response.ok) throw new Error((await response.text()).trim());
+        const next = await response.json();
+        lastError = ''; render(next);
+        return next;
+      });
+      queue = request;
+      request.catch(error => { lastError = error.message; }).finally(() => {
+        pending--; if (element) element.disabled = false;
+        workspace.setAttribute('aria-busy', String(pending>0));
+        message(lastError || (pending ? 'Applying…' : ''));
+      });
+      return request;
+    }
+    function launchPattern(n, element) {
+      const tempo = state && state.tempo;
+      return command({action:'pattern', value:n}, element).then(() => {
+        if (prefs.keepTempo && tempo>=25 && tempo<=300) return command({action:'tempo', value:Math.round(tempo)});
+      });
+    }
+    const sectionButtons = SECTIONS.map((name, i) => {
+      const el = button(name, () => command({action:'section', value:i}, el).catch(() => {}));
+      el.dataset.section = i; get('ws-sections').append(el); return el;
+    });
+    get('ws-play').addEventListener('click', () => command({action:'play'}, get('ws-play')).catch(() => {}));
+    get('ws-stop').addEventListener('click', () => command({action:'stop'}, get('ws-stop')).catch(() => {}));
+    get('ws-tempo').addEventListener('change', () => {
+      const el = get('ws-tempo');
+      if (el.checkValidity()) command({action:'tempo', value:el.valueAsNumber}, el).catch(() => {});
+    });
+    get('ws-lock').checked = prefs.keepTempo;
+    get('ws-lock').addEventListener('change', () => { prefs.keepTempo=get('ws-lock').checked; save(); });
+    let taps = [];
+    get('ws-tap').addEventListener('click', () => {
+      const now = performance.now();
+      if (taps.length && now-taps[taps.length-1]>2500) taps=[];
+      taps.push(now); taps=taps.slice(-5);
+      if (taps.length<2) return;
+      const bpm=Math.round(60000*(taps.length-1)/(now-taps[0]));
+      if (bpm>=25&&bpm<=300) { get('ws-tempo').value=bpm; command({action:'tempo',value:bpm}).catch(() => {}); }
+    });
+
+    for (let i=0; i<8; i++) {
+      const strip=document.createElement('div'); strip.className='track-strip';
+      strip.innerHTML=`<h3>${TRACKS[i]}</h3><div class="track-voice">Phrase voice</div><div class="track-meter"><i></i></div><output>100</output><input class="track-volume" type="range" min="0" max="127" value="100" aria-label="${TRACKS[i]} volume"><div class="track-switches"><button type="button" class="track-mute" aria-pressed="false">Mute</button><button type="button" class="track-solo" aria-pressed="false">Solo</button></div><details class="track-pan"><summary>Pan</summary><input type="range" min="0" max="127" value="64" aria-label="${TRACKS[i]} pan"></details>`;
+      const volume=strip.querySelector('.track-volume'), level=strip.querySelector('output'), mute=strip.querySelector('.track-mute'), solo=strip.querySelector('.track-solo'), pan=strip.querySelector('.track-pan input');
+      volume.addEventListener('input', () => {level.value=volume.value;});
+      volume.addEventListener('change', () => command({action:'volume',track:i,value:volume.valueAsNumber},volume).catch(() => {}));
+      mute.addEventListener('click', () => command({action:'mute',track:i,value:state&&state.tracks[i].muted?0:1},mute).catch(() => {}));
+      solo.addEventListener('click', () => command({action:'solo',track:i,value:state&&state.tracks[i].solo?0:1},solo).catch(() => {}));
+      pan.addEventListener('change', () => command({action:'pan',track:i,value:pan.valueAsNumber},pan).catch(() => {}));
+      trackElements.push({strip,volume,level,mute,solo,pan,voice:strip.querySelector('.track-voice')});
+      get('ws-tracks').append(strip);
+    }
+    get('ws-clear-solos').addEventListener('click', () => {
+      if (!state) return;
+      for (let i=0;i<8;i++) if (state.tracks[i].solo) command({action:'solo',track:i,value:0}).catch(() => {});
+    });
+    function renderScenes() {
+      get('ws-scenes').replaceChildren();
+      prefs.scenes.forEach((scene,i) => {
+        const el=button(scene.name, () => {
+          if (storeScene && state) {
+            scene.mask=state.tracks.reduce((mask,t,i) => mask|(t.muted?1<<i:0),0);
+            storeScene=false; get('ws-store-scene').setAttribute('aria-pressed','false'); save(); renderScenes();
+          } else command({action:'scene',value:scene.mask},el).catch(() => {});
+        });
+        el.title='Recall mute setup. Use Store mutes to replace this setup.';
+        el.dataset.scene=i; get('ws-scenes').append(el);
+      });
+    }
+    get('ws-store-scene').addEventListener('click', () => {storeScene=!storeScene;get('ws-store-scene').setAttribute('aria-pressed',String(storeScene)); message(storeScene?'Choose a scene to store the current track mutes.':'');});
+    renderScenes();
+
+    const rootButtons=ROOTS.map((name,i) => {
+      const el=button(name, () => {selectedRoot=i;renderChordSelection();});
+      el.setAttribute('aria-label', name+' chord root'); get('ws-roots').append(el); return el;
+    });
+    for (let i=0;i<TYPES.length;i++) get('ws-chord-type').add(new Option(TYPES[i],i));
+    get('ws-chord-type').value=selectedType;
+    get('ws-chord-type').addEventListener('change', () => {selectedType=+get('ws-chord-type').value;renderChordSelection();});
+    function renderChordSelection() {
+      rootButtons.forEach((el,i) => el.setAttribute('aria-pressed',String(i===selectedRoot)));
+      get('ws-chord-pending').textContent=chordName(selectedRoot,selectedType);
+    }
+    get('ws-chord-apply').addEventListener('click', () => command({action:'chord',root:selectedRoot,chordType:selectedType},get('ws-chord-apply')).catch(() => {}));
+    get('ws-store-pad').addEventListener('click', () => {storePad=!storePad;get('ws-store-pad').setAttribute('aria-pressed',String(storePad));message(storePad?'Choose a pad to store '+chordName(selectedRoot,selectedType)+'.':'');});
+    function renderPads() {
+      get('ws-pads').replaceChildren();
+      prefs.pads.forEach((chord,i) => {
+        const el=button(chordName(...chord), () => {
+          if (storePad) {
+            prefs.pads[i]=[selectedRoot,selectedType];storePad=false;get('ws-store-pad').setAttribute('aria-pressed','false');save();renderPads();message('');
+          } else {
+            selectedRoot=chord[0];selectedType=chord[1];get('ws-chord-type').value=selectedType;renderChordSelection();
+            command({action:'chord',root:chord[0],chordType:chord[1]},el).catch(() => {});
+          }
+        });
+        el.dataset.pad=i; get('ws-pads').append(el);
+      });
+    }
+    renderChordSelection();renderPads();
+
+    function patternRow(pattern, setIndex) {
+      const row=document.createElement('div'); row.className='pattern-row'; row.dataset.pattern=pattern.number;
+      const launch=button(number(pattern.number)+'  '+pattern.name, () => launchPattern(pattern.number,launch).catch(() => {}));
+      launch.className='pattern-launch'; row.append(launch);
+      if (setIndex===undefined) {
+        const favorite=button(prefs.favorites.includes(pattern.number)?'★':'☆', () => {
+          prefs.favorites=prefs.favorites.includes(pattern.number)?prefs.favorites.filter(n=>n!==pattern.number):[...prefs.favorites,pattern.number];save();renderBrowser();
+        });
+        favorite.setAttribute('aria-label','Favorite '+pattern.name);favorite.setAttribute('aria-pressed',String(prefs.favorites.includes(pattern.number)));
+        const add=button('+', () => {prefs.setlist.push(pattern.number);save();renderSetlist();});
+        add.setAttribute('aria-label','Add '+pattern.name+' to setlist');row.append(favorite,add);
+      } else {
+        const up=button('↑', () => {if(setIndex>0){[prefs.setlist[setIndex-1],prefs.setlist[setIndex]]=[prefs.setlist[setIndex],prefs.setlist[setIndex-1]];save();renderSetlist();}});
+        up.setAttribute('aria-label','Move '+pattern.name+' earlier');up.disabled=setIndex===0;
+        const remove=button('×', () => {prefs.setlist.splice(setIndex,1);save();renderSetlist();});
+        remove.setAttribute('aria-label','Remove '+pattern.name+' from setlist');row.append(up,remove);
+      }
+      return row;
+    }
+    function renderBrowser() {
+      const query=get('ws-search').value.toLowerCase().trim();
+      const list=patterns.filter(p => (!favoritesOnly||prefs.favorites.includes(p.number)) && (number(p.number)+' '+p.name).toLowerCase().includes(query));
+      get('ws-patterns').replaceChildren(...list.map(p=>patternRow(p)));
+      if (!list.length) get('ws-patterns').textContent=patterns.length?'No matching patterns.':'Connecting…';
+      highlightPattern();
+    }
+    function renderSetlist() {
+      get('ws-setlist').replaceChildren(...prefs.setlist.map((n,i)=>patternRow(patterns.find(p=>p.number===n)||{number:n,name:'Pattern '+n},i)));
+      if (!prefs.setlist.length) get('ws-setlist').textContent='Add patterns with + to prepare a set.';
+      highlightPattern();
+    }
+    function highlightPattern() {
+      if (!state) return;
+      for (const row of workspace.querySelectorAll('.pattern-row')) row.classList.toggle('current',!state.userStyle&&+row.dataset.pattern===state.style);
+    }
+    get('ws-search').addEventListener('input',renderBrowser);
+    get('ws-favorites').addEventListener('click', () => {favoritesOnly=!favoritesOnly;get('ws-favorites').setAttribute('aria-pressed',String(favoritesOnly));renderBrowser();});
+    get('ws-add-current').addEventListener('click', () => {if(state&&!state.userStyle){prefs.setlist.push(state.style);save();renderSetlist();}});
+
+    let voiceMap=null;
+    fetch('/soundfonts/GeneralUser-GS.voicemap.json').then(r=>r.ok?r.json():null).then(data=>{voiceMap=data;}).catch(()=>{});
+    function renderVoices() {
+      const sound=window.QYPanel&&window.QYPanel.sound;
+      if (!sound||!voiceMap) return;
+      const parts=Array.from({length:32},()=>({bank:0,lsb:0,program:0}));
+      for (const entry of sound.parser.journal.values()) {
+        if (entry.kind==='ch') {
+          const part=parts[entry.part];
+          if (entry.status>>4===12) part.program=entry.data[0];
+          if (entry.status>>4===11 && entry.data[0]===0) part.bank=entry.data[1];
+          if (entry.status>>4===11 && entry.data[0]===32) part.lsb=entry.data[1];
+        } else if (entry.kind==='sx'&&entry.bytes[3]===8&&entry.bytes[4]<32) {
+          const part=parts[entry.bytes[4]], field={1:'bank',2:'lsb',3:'program'}[entry.bytes[5]];
+          if (field) part[field]=entry.bytes[6];
+        }
+      }
+      trackElements.forEach((el,i) => {
+        const part=parts[16+i];
+        const voice=part.bank>=126?voiceMap.drums[part.bank+':'+part.program]:voiceMap.voices[part.bank+':'+part.lsb+':'+part.program];
+        el.voice.textContent=voice?voice.n:'Program '+(part.program+1);
+        el.strip.querySelector('.track-meter i').style.transform='scaleX('+(performance.now()-noteTimes[16+i]<220 ? 1 : 0)+')';
+      });
+    }
+    function render(next) {
+      state=next;
+      if (next.patterns) {patterns=next.patterns;renderBrowser();renderSetlist();}
+      if (!next.queued) {lastSection=next.section;lastPattern=next;}
+      const current=next.queued&&lastPattern?lastPattern:next;
+      get('ws-number').textContent=next.patternMode?(current.userStyle?'U':'')+number(current.style):'—';
+      get('ws-name').textContent=next.patternMode?(current.name||'Untitled'):'Choose a pattern';
+      get('ws-position').textContent=(next.playing?'Playing':'Stopped')+' · '+(SECTIONS[lastSection]||'Pattern')+(next.playing&&next.beatsPerBar?' · Bar '+next.bar+' · Beat '+next.beat+'/'+next.beatsPerBar:'');
+      get('ws-transition').textContent=next.queued?'Next bar → '+(next.style!==current.style?number(next.style)+' '+next.name+' · ':'')+(SECTIONS[next.section]||'section'):'Changes on the next bar';
+      sectionButtons.forEach((el,i) => {el.setAttribute('aria-pressed',String(!next.queued&&i===next.section));el.classList.toggle('queued',next.queued&&i===next.section);});
+      get('ws-play').setAttribute('aria-pressed',String(next.playing));
+      if (document.activeElement!==get('ws-tempo')) get('ws-tempo').value=Math.round(next.tempo);
+      get('ws-current-chord').textContent=next.chordType<27?chordName(next.root,next.chordType):'—';
+      trackElements.forEach((el,i) => {
+        const track=next.tracks[i];
+        el.mute.setAttribute('aria-pressed',String(track.muted));el.solo.setAttribute('aria-pressed',String(track.solo));
+        el.strip.classList.toggle('muted',track.muted);
+        if (document.activeElement!==el.volume) {el.volume.value=track.volume;el.level.value=track.volume;}
+        if (document.activeElement!==el.pan) el.pan.value=track.pan;
+      });
+      highlightPattern();renderVoices();
+      if (next.error) message('Emulator stopped: '+next.error);
+    }
+    async function poll() {
+      if (fetching) return;
+      fetching=true;
+      try {
+        const response=await fetch('/performance'+(patterns.length?'':'?catalog=1'),{cache:'no-store'});
+        if (!response.ok) throw new Error('Cannot read performance state.');
+        render(await response.json());
+      } catch(error) {message(error.message);} finally {fetching=false;}
+    }
+    poll();setInterval(poll,200);
   }
   if (document.body.dataset.panelReady) initialize();
-  else document.addEventListener('qyo:panel-ready', initialize, { once: true });
+  else document.addEventListener('qyo:panel-ready',initialize,{once:true});
 })();
