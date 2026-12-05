@@ -15,10 +15,14 @@ import (
 // Musical changes use MIDI, panel handlers, or the verified live M/S table. Selecting
 // a field bypasses cursor navigation, while Enter still applies the edit.
 const (
-	patternWorkspace = 0x407700
-	patternHeader    = 0x406D20
-	panelScreen      = 0x4084B4
-	panelCursor      = 0x4084B6
+	patternWorkspace   = 0x407700
+	patternHeader      = 0x406D20
+	panelScreen        = 0x4084B4
+	panelCursor        = 0x4084B6
+	sequencerClock     = 0x408DF2
+	sequencerPlaying   = 0x408D05
+	sequencerBarTicks  = 0x408E1C
+	sequencerBeatTicks = 0x408E24
 )
 
 type performanceTrack struct {
@@ -34,31 +38,32 @@ type performancePattern struct {
 }
 
 type performanceState struct {
-	PatternMode bool                 `json:"patternMode"`
-	Playing     bool                 `json:"playing"`
-	Style       int                  `json:"style"`
-	UserStyle   bool                 `json:"userStyle"`
-	Name        string               `json:"name"`
-	Section     int                  `json:"section"`
-	Queued      bool                 `json:"queued"`
-	Root        int                  `json:"root"`
-	ChordType   int                  `json:"chordType"`
-	Tempo       float64              `json:"tempo"`
-	Bar         int                  `json:"bar"`
-	Beat        int                  `json:"beat"`
-	BeatsPerBar int                  `json:"beatsPerBar"`
-	Tracks      []performanceTrack   `json:"tracks"`
-	Patterns    []performancePattern `json:"patterns,omitempty"`
-	Error       string               `json:"error,omitempty"`
+	PatternMode   bool                    `json:"patternMode"`
+	Playing       bool                    `json:"playing"`
+	Style         int                     `json:"style"`
+	UserStyle     bool                    `json:"userStyle"`
+	Name          string                  `json:"name"`
+	Section       int                     `json:"section"`
+	Queued        bool                    `json:"queued"`
+	Root          int                     `json:"root"`
+	ChordType     int                     `json:"chordType"`
+	Tempo         float64                 `json:"tempo"`
+	Bar           int                     `json:"bar"`
+	Beat          int                     `json:"beat"`
+	BeatsPerBar   int                     `json:"beatsPerBar"`
+	Tracks        []performanceTrack      `json:"tracks"`
+	Patterns      []performancePattern    `json:"patterns,omitempty"`
+	Error         string                  `json:"error,omitempty"`
+	SectionLaunch *performanceLaunchState `json:"sectionLaunch,omitempty"`
+	ChordLaunch   *performanceLaunchState `json:"chordLaunch,omitempty"`
 }
 
 func (s *Server) performanceState(catalog bool) performanceState {
 	b := s.m.Bus
-	screen := b.Read16(panelScreen)
 	style := int(b.Read8(patternWorkspace + 10))
 	st := performanceState{
 		PatternMode: b.Read8(0x403CCE) == 1,
-		Playing:     screen == 0x13 || screen == 0x57 || screen == 0x59,
+		Playing:     b.Read8(sequencerPlaying) != 0,
 		Style:       style%128 + 1,
 		UserStyle:   style < 128,
 		Section:     int(b.Read8(patternWorkspace + 11)),
@@ -75,8 +80,10 @@ func (s *Server) performanceState(catalog bool) performanceState {
 	if s.err != nil {
 		st.Error = s.err.Error()
 	}
-	barTicks := int(b.Read16(0x408E1C))
-	beatTicks := int(b.Read16(0x408E24))
+	barTicks := int(b.Read16(sequencerBarTicks))
+	beatTicks := int(b.Read16(sequencerBeatTicks))
+	st.SectionLaunch = launchState(s.sectionLaunch, b.Read32(sequencerClock), uint16(beatTicks))
+	st.ChordLaunch = launchState(s.chordLaunch, b.Read32(sequencerClock), uint16(beatTicks))
 	if barTicks > 0 && beatTicks > 0 {
 		st.Bar = int(b.Read16(0x408E0C)) + 1
 		st.Beat = int(b.Read16(0x408E12))/beatTicks + 1
@@ -108,17 +115,21 @@ type performanceCommand struct {
 	Track     int    `json:"track"`
 	Root      int    `json:"root"`
 	ChordType int    `json:"chordType"`
+	Grid      string `json:"grid,omitempty"`
 }
 
 func (c performanceCommand) validate() error {
+	if c.Grid != "" && ((c.Action != "section" && c.Action != "chord") || launchGridTicks(c.Grid, 1920) == 0) {
+		return fmt.Errorf("invalid launch grid")
+	}
 	valid := false
 	switch c.Action {
-	case "enter", "play", "stop":
+	case "enter", "play", "stop", "cancelSection", "cancelChord":
 		valid = true
 	case "pattern":
 		valid = c.Value >= 1 && c.Value <= 128
 	case "section":
-		valid = c.Value >= 0 && c.Value <= 6
+		valid = c.Value >= 0 && c.Value <= 5
 	case "chord":
 		valid = c.Root >= 0 && c.Root < 12 && c.ChordType >= 0 && c.ChordType <= 26
 	case "tempo":
@@ -165,6 +176,36 @@ func (s *Server) handlePerformance(w http.ResponseWriter, r *http.Request) {
 	if err := command.validate(); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
+	}
+	// Admission to the musical launch queue must not wait behind a slider's
+	// emulated Enter key. These requests do not use the panel editor.
+	if command.Grid != "" || command.Action == "cancelSection" || command.Action == "cancelChord" {
+		s.mu.Lock()
+		ready := s.m.Bus.Read8(0x403CCE) == 1
+		var err error
+		if ready && s.sysexBusy.Load() {
+			err = fmt.Errorf("a file transfer is in progress")
+		} else if ready {
+			switch command.Action {
+			case "cancelSection":
+				s.sectionLaunch = nil
+			case "cancelChord":
+				s.chordLaunch = nil
+			default:
+				err = s.queuePerformanceLaunchLocked(command)
+			}
+		}
+		st := s.performanceState(false)
+		s.mu.Unlock()
+		if ready {
+			if err != nil {
+				http.Error(w, err.Error(), 409)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(st)
+			return
+		}
 	}
 	if !s.performanceBusy.CompareAndSwap(false, true) {
 		http.Error(w, "another performance command is being applied", 409)
@@ -331,6 +372,30 @@ func (s *Server) refreshPerformanceMutes() {
 }
 
 func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) error {
+	if (c.Action == "section" || c.Action == "chord") && c.Grid != "" {
+		return s.queuePerformanceLaunch(ctx, c)
+	}
+	if c.Action == "cancelSection" || c.Action == "cancelChord" {
+		s.mu.Lock()
+		if c.Action == "cancelSection" {
+			s.sectionLaunch = nil
+		} else {
+			s.chordLaunch = nil
+		}
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Lock()
+	if c.Action == "pattern" || c.Action == "stop" {
+		s.sectionLaunch, s.chordLaunch = nil, nil
+	}
+	if c.Action == "section" {
+		s.sectionLaunch = nil
+	}
+	if c.Action == "chord" {
+		s.chordLaunch = nil
+	}
+	s.mu.Unlock()
 	mixer := c.Action == "solo" || c.Action == "volume" || c.Action == "pan"
 	if c.Action == "mute" || c.Action == "scene" {
 		s.mu.Lock()

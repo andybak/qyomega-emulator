@@ -51,6 +51,8 @@ type Server struct {
 
 	sysexBusy       atomic.Bool
 	performanceBusy atomic.Bool
+	sectionLaunch   *performanceLaunch
+	chordLaunch     *performanceLaunch
 	// progress of the transfer in progress, for the page
 	sysexDone, sysexTotal atomic.Int64
 	// wall clock limits for one SysEx exchange: how long the output must stay
@@ -85,7 +87,7 @@ func (s *Server) Run() {
 			s.rebase = false
 		}
 		if s.err == nil {
-			s.err = s.m.Run(runSlice)
+			s.err = s.runPerformanceSlice()
 		}
 		if sc := s.m.Chip.sci[1]; len(sc.TxFresh) > 0 { // the unit's MIDI output goes through the safety filter
 			s.outF.Feed(sc.TxFresh, time.Now().UnixMilli())

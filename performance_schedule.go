@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only. See LICENSE and NOTICE.md.
+package main
+
+import (
+	"context"
+	"fmt"
+)
+
+type performanceLaunch struct {
+	Command  performanceCommand
+	Due      uint32
+	Style    byte
+	BarTicks uint32
+}
+
+type performanceLaunchState struct {
+	Value     int     `json:"value"`
+	Root      int     `json:"root"`
+	ChordType int     `json:"chordType"`
+	Grid      string  `json:"grid"`
+	Beats     float64 `json:"beats"`
+}
+
+func launchGridTicks(grid string, barTicks uint32) uint32 {
+	switch grid {
+	case "quarter":
+		return barTicks / 4
+	case "half":
+		return barTicks / 2
+	case "bar":
+		return barTicks
+	case "two":
+		return barTicks * 2
+	case "four":
+		return barTicks * 4
+	}
+	return 0
+}
+
+// A launch target uses the continuous sequencer tick counter. Section-local
+// measure numbers restart at every section and cannot define a multi-bar grid.
+func nextLaunchTick(now, grid uint32) uint32 {
+	return now + (grid - now%grid)
+}
+
+func launchState(job *performanceLaunch, now uint32, beatTicks uint16) *performanceLaunchState {
+	if job == nil {
+		return nil
+	}
+	beats := 0.0
+	if beatTicks > 0 {
+		beats = max(0, float64(int32(job.Due-now))/float64(beatTicks))
+	}
+	return &performanceLaunchState{job.Command.Value, job.Command.Root, job.Command.ChordType, job.Command.Grid, beats}
+}
+
+func (s *Server) queuePerformanceLaunch(ctx context.Context, command performanceCommand) error {
+	s.mu.Lock()
+	mode := s.m.Bus.Read8(0x403CCE)
+	s.mu.Unlock()
+	if mode != 1 {
+		if err := s.performancePage(ctx, false); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.queuePerformanceLaunchLocked(command)
+}
+
+func (s *Server) queuePerformanceLaunchLocked(command performanceCommand) error {
+	if s.m.Bus.Read8(sequencerPlaying) == 0 {
+		return s.applyPerformanceLaunch(command)
+	}
+	barTicks := uint32(s.m.Bus.Read16(sequencerBarTicks))
+	grid := launchGridTicks(command.Grid, barTicks)
+	if grid == 0 {
+		return fmt.Errorf("the pattern clock is not ready")
+	}
+	job := &performanceLaunch{command, nextLaunchTick(s.m.Bus.Read32(sequencerClock), grid), s.m.Bus.Read8(patternWorkspace + 10), barTicks}
+	if command.Action == "section" {
+		s.sectionLaunch = job
+	} else {
+		s.chordLaunch = job
+	}
+	return nil
+}
+
+// Call one of the two fixed v1.37 musical entry points at a sequencer service
+// boundary. Preserve the interrupted instruction's CPU context and leave timer
+// progress and pending interrupts intact. No arbitrary address is exposed by HTTP.
+func (s *Server) callPerformanceFirmware(address uint32) error {
+	c := s.m.CPU
+	registers, pc, ccr, exr, mac, halted, inhibit := c.R, c.PC, c.CCR, c.EXR, c.MAC, c.Halted, c.irqInhibit
+	defer func() {
+		c.R, c.PC, c.CCR, c.EXR, c.MAC, c.Halted, c.irqInhibit = registers, pc, ccr, exr, mac, halted, inhibit
+	}()
+	c.CCR |= fI
+	c.Halted = false
+	c.Push32(pc)
+	c.PC = address
+	for i := 0; i < 100000; i++ {
+		if err := c.Step(); err != nil {
+			return err
+		}
+		if c.PC == pc && c.R[7] == registers[7] {
+			return nil
+		}
+	}
+	return fmt.Errorf("firmware performance call did not return")
+}
+
+// Caller holds s.mu. These are the original section-transition and chord-commit
+// routines. They load phrases, recalculate chord note mappings and retune held
+// notes through the same paths used by the original panel.
+func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
+	b := s.m.Bus
+	switch command.Action {
+	case "section":
+		b.Write8(patternWorkspace+11, byte(command.Value))
+		b.Write8(0x408F07, 1)
+		b.Write8(patternWorkspace+5, 1)
+		if err := s.callPerformanceFirmware(0x0CF798); err != nil {
+			return err
+		}
+	case "chord":
+		b.Write8(patternWorkspace+1, byte(command.Root))
+		b.Write8(patternWorkspace+2, byte(command.ChordType))
+		if err := s.callPerformanceFirmware(0x0CACF6); err != nil {
+			return err
+		}
+	}
+	b.Write8(0x4084B8, b.Read8(0x4084B8)|0x14)
+	return nil
+}
+
+// This runs inside the existing machine goroutine. Browser timers and network
+// delays do not participate in launching an accepted command.
+func (s *Server) runPerformanceSlice() error {
+	if s.sectionLaunch == nil && s.chordLaunch == nil {
+		return s.m.Run(runSlice)
+	}
+	b := s.m.Bus
+	if b.Read8(0x403CCE) != 1 || b.Read8(sequencerPlaying) == 0 || s.sysexBusy.Load() {
+		s.sectionLaunch, s.chordLaunch = nil, nil
+		return s.m.Run(runSlice)
+	}
+	for i := 0; i < runSlice; i++ {
+		pc := s.m.CPU.PC &^ 1
+		if pc == 0x0CDE58 || pc == 0x0CDF78 {
+			if b.Read8(sequencerPlaying) == 0 || b.Read8(0x403CCE) != 1 {
+				s.sectionLaunch, s.chordLaunch = nil, nil
+				return s.m.Run(runSlice - i)
+			}
+			now := b.Read32(sequencerClock)
+			section, chord := s.sectionLaunch, s.chordLaunch
+			if section != nil && chord != nil && int32(now-section.Due) >= 0 && int32(now-chord.Due) >= 0 && section.Style == chord.Style && b.Read8(patternWorkspace+10) == section.Style && uint32(b.Read16(sequencerBarTicks)) == section.BarTicks && section.BarTicks == chord.BarTicks {
+				// The section loader reads its initial harmony before emitting any
+				// notes. Stage a simultaneous chord there to avoid a brief attack
+				// with the section's previous chord.
+				b.Write8(patternHeader+117+uint32(section.Command.Value), byte(chord.Command.Root))
+				b.Write8(patternHeader+123+uint32(section.Command.Value), byte(chord.Command.ChordType))
+			}
+			// Apply a section before a chord accepted for the same boundary.
+			// A section loads its own initial harmony before the requested chord.
+			for _, slot := range []**performanceLaunch{&s.sectionLaunch, &s.chordLaunch} {
+				job := *slot
+				if job == nil {
+					continue
+				}
+				if b.Read8(patternWorkspace+10) != job.Style || uint32(b.Read16(sequencerBarTicks)) != job.BarTicks {
+					*slot = nil
+					continue
+				}
+				if int32(now-job.Due) >= 0 {
+					*slot = nil
+					if err := s.applyPerformanceLaunch(job.Command); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if err := s.m.CPU.Step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
