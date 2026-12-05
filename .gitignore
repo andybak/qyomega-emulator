@@ -7,6 +7,9 @@ boot.snap
 # Local exports containing the QY70 ROM phrases
 /QY70 counterparts for 73 QY100 styles.zip
 
+# Local ShowCase builder input containing captured MIDI passages
+/QY100 factory style excerpts.zip
+
 # build output
 *.exe
 *.exe~

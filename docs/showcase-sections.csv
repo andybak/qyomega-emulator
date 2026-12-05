@@ -1,0 +1,25 @@
+source_bar,start_tick,end_tick_exclusive,style,name,section,excluded_midi_channels,captured_note_ons,gates_cropped_at_end,file
+2,1920,9600,3,Hard Core Punk,Intro,,80,0,all-backing-channels/003 Hard Core Punk - Intro - bar 02.mid
+6,9600,15360,3,Hard Core Punk,Main A,,128,0,all-backing-channels/003 Hard Core Punk - Main A - bar 06.mid
+9,15360,17280,3,Hard Core Punk,Fill AB,,34,1,all-backing-channels/003 Hard Core Punk - Fill AB - bar 09.mid
+10,17280,24960,10,British Rock,Intro,,405,0,all-backing-channels/010 British Rock - Intro - bar 10.mid
+14,24960,28800,2,80's Mixture Rock,Intro,,70,0,all-backing-channels/002 80s Mixture Rock - Intro - bar 14.mid
+16,28800,36480,2,80's Mixture Rock,Main A,,203,1,all-backing-channels/002 80s Mixture Rock - Main A - bar 16.mid
+20,36480,44160,23,70's Hard Rock2,Intro,,128,0,all-backing-channels/023 70s Hard Rock2 - Intro - bar 20.mid
+24,44160,51840,23,70's Hard Rock2,Main A,,161,0,all-backing-channels/023 70s Hard Rock2 - Main A - bar 24.mid
+28,51840,61440,73,Rock'n' Roll,Intro,,102,1,all-backing-channels/073 Rockn Roll - Intro - bar 28.mid
+33,61440,65280,73,Rock'n' Roll,Main B,,91,2,all-backing-channels/073 Rockn Roll - Main B - bar 33.mid
+35,65280,67200,73,Rock'n' Roll,Fill AB,,70,2,all-backing-channels/073 Rockn Roll - Fill AB - bar 35.mid
+36,67200,69120,73,Rock'n' Roll,Fill AB,,71,0,all-backing-channels/073 Rockn Roll - Fill AB - bar 36.mid
+37,69120,74880,20,Latin Rock,Main A,,248,1,all-backing-channels/020 Latin Rock - Main A - bar 37.mid
+40,74880,76800,20,Latin Rock,Fill AB,,83,0,all-backing-channels/020 Latin Rock - Fill AB - bar 40.mid
+41,76800,82560,68,Soul Shuffle,Main B,,326,3,all-backing-channels/068 Soul Shuffle - Main B - bar 41.mid
+44,82560,84480,68,Soul Shuffle,Fill BA,,70,0,all-backing-channels/068 Soul Shuffle - Fill BA - bar 44.mid
+45,84480,92160,26,American Hard Rock1,Intro,,64,0,all-backing-channels/026 American Hard Rock1 - Intro - bar 45.mid
+49,92160,97920,26,American Hard Rock1,Main A,,110,1,all-backing-channels/026 American Hard Rock1 - Main A - bar 49.mid
+52,97920,99840,26,American Hard Rock1,Fill AB,,28,0,all-backing-channels/026 American Hard Rock1 - Fill AB - bar 52.mid
+53,99840,105600,30,Power Metal,Main A,,94,1,all-backing-channels/030 Power Metal - Main A - bar 53.mid
+56,105600,107520,30,Power Metal,Fill AB,,35,1,all-backing-channels/030 Power Metal - Fill AB - bar 56.mid
+57,107520,113280,30,Power Metal,Main B,,188,0,all-backing-channels/030 Power Metal - Main B - bar 57.mid
+60,113280,115200,2,80's Mixture Rock,Fill AB,,80,2,all-backing-channels/002 80s Mixture Rock - Fill AB - bar 60.mid
+61,115200,124085,2,80's Mixture Rock,Ending,,162,0,all-backing-channels/002 80s Mixture Rock - Ending - bar 61.mid

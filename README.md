@@ -116,6 +116,8 @@ Put `QY75PH.BIN` (128 KiB) and `QY75STY.BIN` (1 MiB) beside the active firmware 
 
 For the recovered ShowCase passages, `tools/build_showcase_presets.py` builds `showcase-excerpts.bin` from the local verified excerpt archive and the v1.37 update image (Python with `mido`). The resulting bank has 23 recorded sections across nine numbered presets. For example, **003 HardCore → Main A** loops the three bars heard in the demo. The pitches include the demo's chord changes. Some sections end where the demo changes pattern. The current capture archive includes all eight backing channels. Its drum-recovery.csv records the 66 hits recovered on a channel shared with the linear song. The original style's response to new chords is unknown. Original ROM files take precedence over this reconstruction. Each loaded ROM configuration has its own boot snapshot.
 
+The [ShowCase section index](docs/showcase-sections.csv) lists the style, section, source bar and tick range of each passage in the local `QY100 factory style excerpts.zip`. One fill occurs twice, giving 24 passages for 23 distinct style and section combinations.
+
 The command line tools (`emu dis`, `emu run` and so on) do not have the setup screen: they stop and
 say so when the image is missing.
 
