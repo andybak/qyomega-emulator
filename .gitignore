@@ -22,6 +22,10 @@ soundfonts/*.sf3
 soundfonts/*.dls
 soundfonts/*.sfogg
 
+# Extras supplied with the unpacked soundfont downloads
+/soundfonts/GeneralUser-GS/
+/soundfonts/SGM-V2.01/
+
 # screenshots of the real firmware's screens and working files
 /*.png
 scratch_panel/
