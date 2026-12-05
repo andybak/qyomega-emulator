@@ -58,8 +58,12 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
 .performance-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .section-panel, .mixer-panel, .harmony-panel { background: var(--panel); border: 1px solid var(--key); border-radius: 8px; padding: 16px; }
 .section-heading, .mixer-heading, .chord-heading, .pad-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+.section-heading, .chord-heading { flex-wrap: wrap; }
 #ws-transition { color: var(--muted); font-size: 12px; }
-#ws-sections { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 7px; }
+.launch-grid { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; margin-left: auto; }
+#workspace .launch-grid select { padding: 5px; font-size: 12px; min-height: 30px; }
+#workspace #ws-cancel-section, #workspace #ws-cancel-chord { font-size: 11px; padding: 5px 8px; }
+#ws-sections { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; }
 #workspace #ws-sections button { min-height: 54px; padding: 8px 4px; font-size: 13px; font-weight: 600; }
 #workspace #ws-sections button.queued { border: 2px solid var(--accent); background: var(--bg); color: var(--accent); }
 #workspace #ws-sections button[data-section='5'] { color: #eea99a; }
@@ -115,9 +119,10 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
   .track-meter { margin-block: 6px; }
   .track-volume { height: 70px; margin-block: 6px; }
   .harmony-panel { display: grid; grid-template-columns: 110px minmax(0,1fr); gap: 10px 12px; }
-  .chord-heading { margin: 0; gap: 4px; flex-wrap: wrap; }
+  .chord-heading { grid-column: 1 / -1; margin: 0; gap: 12px; flex-wrap: wrap; }
+  .chord-input { grid-column: 1 / -1; }
   #ws-current-chord { font-size: 22px; }
-  #ws-chord-pending { display: none; }
+  #ws-chord-pending { margin-left: 0; }
   .pad-heading { margin: 0; gap: 4px; flex-wrap: wrap; }
   #workspace #ws-pads button { min-height: 42px; }
 }
