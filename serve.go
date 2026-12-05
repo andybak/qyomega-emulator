@@ -145,6 +145,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/tg", s.handleTG)
 	mux.HandleFunc("/synth.js", s.handleSynth)
 	mux.HandleFunc("/sfengine.js", s.handleSFEngine)
+	mux.Handle("/workspace.css", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write(workspaceCSS)
+	}))
+	mux.Handle("/workspace.js", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(workspaceJS)
+	}))
 	mux.HandleFunc("/soundfonts.json", s.handleSoundfonts)
 	mux.Handle("/vendor/", staticHandler("/vendor/", vendorDir))
 	mux.Handle("/soundfonts/", staticHandler("/soundfonts/", fontDir))
@@ -155,6 +163,12 @@ func (s *Server) Handler() http.Handler {
 
 //go:embed index.html
 var indexHTML []byte
+
+//go:embed workspace.css
+var workspaceCSS []byte
+
+//go:embed workspace.js
+var workspaceJS []byte
 
 //go:embed synth.js
 var synthJS []byte

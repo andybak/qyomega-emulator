@@ -30,3 +30,6 @@ soundfonts/*.sfogg
 /*.png
 scratch_panel/
 scratch_ad/
+
+# Browser verification output
+/.playwright-mcp/

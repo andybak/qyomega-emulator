@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QYΩ Emulator</title>
+<link rel="stylesheet" href="/workspace.css">
 <style>
   :root {
     --bg: #1b1d21; --fg: #e6e6e6; --muted: #8b9098; --panel: #2a2d33;
@@ -580,6 +581,7 @@
     keyLabel[name] = CODE_LABELS[code] || code.replace(/^(Key|Digit)/, '');
   }
   function bind(el, name) {
+    el.dataset.key = name;
     buttons[name] = el;
     if (keyLabel[name]) {
       const kb = document.createElement('span');
@@ -876,6 +878,8 @@
       else place(b, X0 + (col - 0.5) * PITCH, WTOP + BH / 2, BW, BH, pianoBox);
     }
     pollLeds();
+    document.body.dataset.panelReady = '1';
+    document.dispatchEvent(new Event('qyo:panel-ready'));
   }
   buildPanel();
 
@@ -1143,5 +1147,6 @@
 })();
 </script>
 
+<script src="/workspace.js"></script>
 </body>
 </html>
