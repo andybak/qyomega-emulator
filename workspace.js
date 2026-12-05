@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only. See LICENSE and NOTICE.md.
 (() => {
   const SECTIONS = ['Intro', 'Main A', 'Main B', 'Fill AB', 'Fill BA', 'Ending'];
+  const ONE_BAR = ['Intro → A', 'A → B', 'B → A', 'Fill → B', 'Fill → A', 'End → Stop'];
   const ROOTS = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
   const TYPES = ['maj7', 'maj', '6', 'm7(11)', 'maj7(9)', 'add9', 'm', 'm6', 'm7', 'm7♭5', 'mMaj7', 'm7(9)', 'madd9', '7', '7♯5', '7♭9', '7(9)', '7♯9', '7♯11', '7♭13', '7(13)', '7sus4', 'sus4', 'dim', 'aug', '6(9)', '7♭5'];
   const TRACKS = ['Drums 1', 'Drums 2', 'Percussion', 'Bass', 'Chord 1', 'Chord 2', 'Chord 3', 'Chord 4'];
@@ -56,7 +57,7 @@
           <div id="ws-setlist"></div>
         </aside>
         <div class="performance-body">
-          <section class="section-panel" aria-label="Pattern sections"><div class="section-heading"><h2>Sections</h2><label class="launch-grid">Launch on <select id="ws-section-grid" aria-label="Section launch boundary"></select></label><span id="ws-transition"></span><button type="button" id="ws-cancel-section" hidden>Cancel</button></div><div id="ws-sections"></div></section>
+          <section class="section-panel" aria-label="Pattern sections"><div class="section-heading"><h2>Sections</h2><label class="launch-grid">Launch on <select id="ws-section-grid" aria-label="Section launch boundary"></select></label><span id="ws-transition"></span><button type="button" id="ws-cancel-section" hidden>Cancel</button></div><div id="ws-one-bar" role="group" aria-label="One-bar section actions"></div><div id="ws-sections"></div></section>
           <section class="harmony-panel" aria-label="Chords">
             <div class="chord-heading"><h2>Chord</h2><strong id="ws-current-chord">—</strong><label class="launch-grid">Launch on <select id="ws-chord-grid" aria-label="Chord launch boundary"></select></label><span id="ws-chord-pending"></span><button type="button" id="ws-cancel-chord" hidden>Cancel</button></div>
             <div class="chord-input"><div id="ws-roots" aria-label="Chord root"></div><select id="ws-chord-type" aria-label="Chord type"></select><button type="button" id="ws-chord-apply">Play chord</button></div>
@@ -153,10 +154,16 @@
       select.addEventListener('change',()=>{
         prefs[kind+'Grid']=select.value;save();
         const queued=state&&state[kind+'Launch'];
-        if (queued) command({action:kind,value:queued.value,root:queued.root,chordType:queued.chordType,grid:select.value}).catch(()=>{});
+        if (queued && !queued.followUp) command({action:kind,value:queued.value,root:queued.root,chordType:queued.chordType,grid:select.value,oneBar:queued.oneBar===true}).catch(()=>{});
       });
       get('ws-cancel-'+kind).addEventListener('click',()=>command({action:kind==='section'?'cancelSection':'cancelChord'}).catch(()=>{}));
     }
+    const oneBarButtons = ONE_BAR.map((name, i) => {
+      const el = button(name, () => command({action:'section', value:i, grid:prefs.sectionGrid, oneBar:true}, el).catch(() => {}));
+      el.title='Play one bar of '+SECTIONS[i]+', then '+(i===5?'stop':SECTIONS[[1,2,1,2,1][i]])+'.';
+      el.setAttribute('aria-label',el.title);
+      get('ws-one-bar').append(el); return el;
+    });
     const sectionButtons = SECTIONS.map((name, i) => {
       const el = button(name, () => command({action:'section', value:i, grid:prefs.sectionGrid}, el).catch(() => {}));
       el.dataset.section = i; get('ws-sections').append(el); return el;
@@ -312,8 +319,13 @@
       get('ws-name').textContent=next.patternMode?(current.name||'Untitled'):'Choose a pattern';
       get('ws-position').textContent=(next.playing?'Playing':'Stopped')+' · '+(SECTIONS[lastSection]||'Pattern')+(next.playing&&next.beatsPerBar?' · Bar '+next.bar+' · Beat '+next.beat+'/'+next.beatsPerBar:'');
       const sectionLaunch=next.sectionLaunch;
-      get('ws-transition').textContent=sectionLaunch?(SECTIONS[sectionLaunch.value]+' · in '+sectionLaunch.beats.toFixed(1)+' beats'):(next.queued?'Next bar → '+(SECTIONS[next.section]||'section'):'');
+      const launchName=sectionLaunch&&(sectionLaunch.followUp?(sectionLaunch.value===-1?'Stop':SECTIONS[sectionLaunch.value]):sectionLaunch.oneBar?ONE_BAR[sectionLaunch.source]:SECTIONS[sectionLaunch.value]);
+      get('ws-transition').textContent=sectionLaunch?(launchName+' · in '+sectionLaunch.beats.toFixed(1)+' beats'):(next.queued?'Next bar → '+(SECTIONS[next.section]||'section'):'');
       get('ws-cancel-section').hidden=!sectionLaunch;
+      oneBarButtons.forEach((el,i) => {
+        el.classList.toggle('queued',Boolean(sectionLaunch&&sectionLaunch.oneBar&&sectionLaunch.source===i&&!sectionLaunch.followUp));
+        el.setAttribute('aria-pressed',String(Boolean(sectionLaunch&&sectionLaunch.oneBar&&sectionLaunch.source===i&&sectionLaunch.followUp)));
+      });
       sectionButtons.forEach((el,i) => {
         el.setAttribute('aria-pressed',String(!next.queued&&i===next.section));
         el.classList.toggle('queued',sectionLaunch?i===sectionLaunch.value:next.queued&&i===next.section);
