@@ -116,9 +116,13 @@ type performanceCommand struct {
 	Root      int    `json:"root"`
 	ChordType int    `json:"chordType"`
 	Grid      string `json:"grid,omitempty"`
+	OneBar    bool   `json:"oneBar,omitempty"`
 }
 
 func (c performanceCommand) validate() error {
+	if c.OneBar && (c.Action != "section" || c.Grid == "") {
+		return fmt.Errorf("one-bar actions require a section and launch grid")
+	}
 	if c.Grid != "" && ((c.Action != "section" && c.Action != "chord") || launchGridTicks(c.Grid, 1920) == 0) {
 		return fmt.Errorf("invalid launch grid")
 	}

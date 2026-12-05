@@ -11,6 +11,8 @@ type performanceLaunch struct {
 	Due      uint32
 	Style    byte
 	BarTicks uint32
+	FollowUp bool
+	Source   int
 }
 
 type performanceLaunchState struct {
@@ -19,6 +21,9 @@ type performanceLaunchState struct {
 	ChordType int     `json:"chordType"`
 	Grid      string  `json:"grid"`
 	Beats     float64 `json:"beats"`
+	OneBar    bool    `json:"oneBar,omitempty"`
+	FollowUp  bool    `json:"followUp,omitempty"`
+	Source    int     `json:"source"`
 }
 
 func launchGridTicks(grid string, barTicks uint32) uint32 {
@@ -51,7 +56,7 @@ func launchState(job *performanceLaunch, now uint32, beatTicks uint16) *performa
 	if beatTicks > 0 {
 		beats = max(0, float64(int32(job.Due-now))/float64(beatTicks))
 	}
-	return &performanceLaunchState{job.Command.Value, job.Command.Root, job.Command.ChordType, job.Command.Grid, beats}
+	return &performanceLaunchState{Value: job.Command.Value, Root: job.Command.Root, ChordType: job.Command.ChordType, Grid: job.Command.Grid, Beats: beats, OneBar: job.Command.OneBar || job.FollowUp, FollowUp: job.FollowUp, Source: job.Source}
 }
 
 func (s *Server) queuePerformanceLaunch(ctx context.Context, command performanceCommand) error {
@@ -70,14 +75,26 @@ func (s *Server) queuePerformanceLaunch(ctx context.Context, command performance
 
 func (s *Server) queuePerformanceLaunchLocked(command performanceCommand) error {
 	if s.m.Bus.Read8(sequencerPlaying) == 0 {
-		return s.applyPerformanceLaunch(command)
+		if err := s.applyPerformanceLaunch(command); err != nil {
+			return err
+		}
+		if command.OneBar {
+			// Use the native PLAY routine, then measure the bar from its clock.
+			if err := s.callPerformanceFirmware(0x0C8E22); err != nil {
+				return err
+			}
+			s.scheduleSectionFollowUp(command.Value, s.m.Bus.Read32(sequencerClock))
+		} else if command.Action == "section" {
+			s.sectionLaunch = nil
+		}
+		return nil
 	}
 	barTicks := uint32(s.m.Bus.Read16(sequencerBarTicks))
 	grid := launchGridTicks(command.Grid, barTicks)
 	if grid == 0 {
 		return fmt.Errorf("the pattern clock is not ready")
 	}
-	job := &performanceLaunch{command, nextLaunchTick(s.m.Bus.Read32(sequencerClock), grid), s.m.Bus.Read8(patternWorkspace + 10), barTicks}
+	job := &performanceLaunch{Command: command, Due: nextLaunchTick(s.m.Bus.Read32(sequencerClock), grid), Style: s.m.Bus.Read8(patternWorkspace + 10), BarTicks: barTicks, Source: command.Value}
 	if command.Action == "section" {
 		s.sectionLaunch = job
 	} else {
@@ -86,7 +103,20 @@ func (s *Server) queuePerformanceLaunchLocked(command performanceCommand) error 
 	return nil
 }
 
-// Call one of the two fixed v1.37 musical entry points at a sequencer service
+// The second step is one bar after the accepted launch, independent of the
+// launch grid. It shares the section slot so a new section choice replaces it.
+func (s *Server) scheduleSectionFollowUp(source int, started uint32) {
+	b := s.m.Bus
+	target := [...]int{1, 2, 1, 2, 1, -1}[source]
+	command := performanceCommand{Action: "section", Value: target}
+	if target == -1 {
+		command.Action = "stop"
+	}
+	barTicks := uint32(b.Read16(sequencerBarTicks))
+	s.sectionLaunch = &performanceLaunch{Command: command, Due: started + barTicks, Style: b.Read8(patternWorkspace + 10), BarTicks: barTicks, FollowUp: true, Source: source}
+}
+
+// Call a fixed v1.37 musical entry point at a sequencer service
 // boundary. Preserve the interrupted instruction's CPU context and leave timer
 // progress and pending interrupts intact. No arbitrary address is exposed by HTTP.
 func (s *Server) callPerformanceFirmware(address uint32) error {
@@ -129,6 +159,11 @@ func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
 		if err := s.callPerformanceFirmware(0x0CACF6); err != nil {
 			return err
 		}
+	case "stop":
+		if err := s.callPerformanceFirmware(0x0C908C); err != nil {
+			return err
+		}
+		s.sectionLaunch, s.chordLaunch = nil, nil
 	}
 	b.Write8(0x4084B8, b.Read8(0x4084B8)|0x14)
 	return nil
@@ -154,7 +189,7 @@ func (s *Server) runPerformanceSlice() error {
 			}
 			now := b.Read32(sequencerClock)
 			section, chord := s.sectionLaunch, s.chordLaunch
-			if section != nil && chord != nil && int32(now-section.Due) >= 0 && int32(now-chord.Due) >= 0 && section.Style == chord.Style && b.Read8(patternWorkspace+10) == section.Style && uint32(b.Read16(sequencerBarTicks)) == section.BarTicks && section.BarTicks == chord.BarTicks {
+			if section != nil && section.Command.Action == "section" && chord != nil && int32(now-section.Due) >= 0 && int32(now-chord.Due) >= 0 && section.Style == chord.Style && b.Read8(patternWorkspace+10) == section.Style && uint32(b.Read16(sequencerBarTicks)) == section.BarTicks && section.BarTicks == chord.BarTicks {
 				// The section loader reads its initial harmony before emitting any
 				// notes. Stage a simultaneous chord there to avoid a brief attack
 				// with the section's previous chord.
@@ -176,6 +211,9 @@ func (s *Server) runPerformanceSlice() error {
 					*slot = nil
 					if err := s.applyPerformanceLaunch(job.Command); err != nil {
 						return err
+					}
+					if job.Command.OneBar {
+						s.scheduleSectionFollowUp(job.Command.Value, job.Due)
 					}
 				}
 			}
