@@ -49,7 +49,8 @@ type Server struct {
 	inMu      sync.Mutex
 	inSeq     int
 
-	sysexBusy atomic.Bool
+	sysexBusy       atomic.Bool
+	performanceBusy atomic.Bool
 	// progress of the transfer in progress, for the page
 	sysexDone, sysexTotal atomic.Int64
 	// wall clock limits for one SysEx exchange: how long the output must stay
@@ -131,6 +132,7 @@ func (s *Server) Stop() {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", s.handleStatus)
+	mux.HandleFunc("/performance", s.handlePerformance)
 	mux.HandleFunc("/leds", s.handleLEDs)
 	mux.HandleFunc("/screen.png", s.handleScreen)
 	mux.HandleFunc("/keys", s.handleKeys)
@@ -252,6 +254,10 @@ func (s *Server) handleKey(w http.ResponseWriter, r *http.Request) {
 	down := r.URL.Query().Get("down") == "1"
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if down && s.performanceBusy.Load() {
+		http.Error(w, "a performance command is being applied", http.StatusConflict)
+		return
+	}
 	if !s.m.Keys.Has(name) {
 		http.Error(w, fmt.Sprintf("unknown key %q", name), http.StatusBadRequest)
 		return
@@ -290,6 +296,10 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.performanceBusy.Load() {
+		http.Error(w, "a performance command is being applied", http.StatusConflict)
+		return
+	}
 	var ram []byte
 	if r.URL.Query().Get("factory") != "1" {
 		ram = s.m.BatteryRAM()

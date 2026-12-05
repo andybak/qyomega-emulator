@@ -83,6 +83,10 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.sysexBusy.Store(false)
+	if s.performanceBusy.Load() {
+		http.Error(w, "a performance command is being applied", http.StatusConflict)
+		return
+	}
 
 	s.mu.Lock()
 	s.m.MIDIOut() // forget what the unit sent before this request
