@@ -35,9 +35,8 @@ pick (see below); until you press Enable it does nothing.
 2. **Get the program.** Download or clone this folder, open a terminal in it (Terminal on a Mac)
    and build: `go build -o emu .` (this makes `emu.exe` on Windows). It builds on Windows, macOS and
    Linux. A program you build yourself is not blocked by macOS.
-3. **Get the firmware yourself.** The program does not include it. You need Yamaha's version
-   1.37 update file for the sequencer (the MIDI file from Yamaha's own downloads) or a 2 MiB flash image made from
-   it. Use only a copy you are entitled to.
+3. **Download the firmware.** Get the [QY100 v1.37 update ZIP hosted by JayB](https://www.jaybmusic.net/Downloads/QY100_1.37.zip)
+   and unzip it to get `_QY100_v137.mid`. The emulator accepts this MIDI update file or a 2 MiB flash image made from it.
 4. **Start it:** `./emu serve` (Windows: `.\emu.exe serve`) and open http://127.0.0.1:8100/ . The
    first page is a setup screen: drop the firmware file on it. The unit boots (about 35 seconds the
    first time, about a second after that) and the page turns into the emulator.

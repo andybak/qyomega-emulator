@@ -12,6 +12,7 @@
   main { width: min(640px, 100%); background: var(--card); border-radius: 14px; padding: 28px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
   h1 { margin: 0 0 4px; font-size: 26px; }
   p { color: var(--muted); margin: 8px 0; }
+  a { color: var(--accent); }
   #drop { margin: 20px 0 8px; border: 2px dashed #4a505c; border-radius: 12px; padding: 34px 16px; text-align: center; cursor: pointer; transition: .15s; }
   #drop.over, #drop:hover { border-color: var(--accent); background: rgba(186,209,143,.07); }
   #drop b { color: var(--fg); }
@@ -29,10 +30,10 @@
 <body>
 <main>
   <h1>QYΩ Emulator</h1>
-  <p>This program does not include Yamaha's firmware. Give it your own copy and it will start the unit.</p>
+  <p>Download the <a href="https://www.jaybmusic.net/Downloads/QY100_1.37.zip" target="_blank" rel="noopener noreferrer">QY100 v1.37 firmware update (ZIP, hosted by JayB)</a>, unzip it, then drop <code>_QY100_v137.mid</code> below to start the emulator.</p>
   <div id="drop" tabindex="0" role="button"><b>Drop the firmware file here</b><br>or click to choose it<input id="file" type="file" hidden></div>
   <ul>
-    <li>Yamaha's version 1.37 update file for the sequencer (the MIDI file, about 2.4 MB), or</li>
+    <li>Yamaha's version 1.37 update file for the sequencer (the MIDI file, about 1.9 MB), or</li>
     <li>a 2 MiB flash image of that version.</li>
   </ul>
   <div class="bar" id="bar"><i></i></div>
