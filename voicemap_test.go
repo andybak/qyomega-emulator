@@ -102,8 +102,8 @@ func TestVoiceMapsPointAtRealPresets(t *testing.T) {
 			if e.P != nil {
 				program = *e.P
 			}
-			if _, ok := presets[[2]int{bank, program}]; !ok {
-				t.Errorf("%s: voice %s %q maps to soundfont preset %d/%d, which does not exist", mp, key, e.N, bank, program)
+			if name, ok := presets[[2]int{bank, program}]; !ok || strings.Trim(name, "- ") == "" {
+				t.Errorf("%s: voice %s %q maps to soundfont preset %d/%d, which does not exist or is a placeholder", mp, key, e.N, bank, program)
 			}
 			for cc, v := range e.T {
 				if !allowed[cc] || v < -127 || v > 127 {
@@ -116,8 +116,13 @@ func TestVoiceMapsPointAtRealPresets(t *testing.T) {
 				t.Errorf("%s: drum kit %s has no program", mp, key)
 				continue
 			}
-			if _, ok := presets[[2]int{120, *e.P}]; !ok {
-				t.Errorf("%s: drum kit %s %q maps to kit %d, which the soundfont does not have in bank 120", mp, key, e.N, *e.P)
+			// SoundFont 2 drum kits are in bank 128; GS fonts often repeat them in bank 120.
+			name, ok := presets[[2]int{120, *e.P}]
+			if !ok {
+				name, ok = presets[[2]int{128, *e.P}]
+			}
+			if !ok || strings.Trim(name, "- ") == "" {
+				t.Errorf("%s: drum kit %s %q maps to kit %d, which the soundfont does not have in bank 120 or 128", mp, key, e.N, *e.P)
 			}
 		}
 	}

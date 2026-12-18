@@ -1,29 +1,39 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Doffu.
 # SPDX-License-Identifier: GPL-3.0-only. See LICENSE and NOTICE.md.
-"""Builds soundfonts/GeneralUser-GS.voicemap.json: how each XG voice is played on
-GeneralUser GS.
+"""Builds soundfonts/NAME.voicemap.json: how each XG voice is played on a GS style soundfont.
 
 The unit has 128 base voices, 352 variation voices (bank select LSB 1 and up), 45 SFX voices
-(bank MSB 64) and 22 drum kits (MSB 127 and 126). GeneralUser GS only has the base voices, about
-160 GS style variations and 13 drum kits, so most variations would fall back to the base voice and
-sound identical. This table picks, for each unit voice, the closest preset in the soundfont and
-adds small tonal changes on top (brightness, resonance, attack, release, chorus and reverb sends)
-where only a base voice exists. It is a judgement from the voice names, not from hearing the
-unit; edit the tables below and rerun to change it.
+(bank MSB 64) and 22 drum kits (MSB 127 and 126). A General MIDI soundfont has the base voices and
+at most a few hundred GS style variations and drum kits, so most variations would fall back to the
+base voice and sound identical. This table picks, for each unit voice, the closest preset in the
+soundfont and adds small tonal changes on top (brightness, resonance, attack, release, chorus and
+reverb sends) where only a base voice exists. It is a judgement from the voice names, not from
+hearing the unit; edit the tables below and rerun to change it.
+
+The tables were written for GeneralUser GS. For another soundfont each choice is adapted: a
+GeneralUser preset that the other font has in the same place under a similar name is kept, a
+variation of the same program whose name matches the unit voice takes the place of the others,
+and anything else becomes the base voice of the chosen program with tonal changes. Drum kits have
+a table per soundfont (DRUMS, or DRUMS_BY_FONT for a font listed there).
 
 usage: buildvoicemap.py VOICES_JSON SOUNDFONT.sf2 OUT.json
   VOICES_JSON is the unit's voice list (program, bankMsb, bankLsb, name, bank), for example
-  data/voices.json of the Doffu web controller.
+  data/voices.json of the Doffu web controller, or an existing voice map, which names every voice
+  that needs an entry. The adaptation reads soundfonts/GeneralUser-GS.sf2 as the reference.
 Output entries are keyed "msb:lsb:program" (program 0 based) for voices and "msb:program" for drum
 kits; "b" is the soundfont bank (sent as bank LSB, which is how SpessaSynth reaches a GS bank in XG
 mode), "p" the program (0 based), "t" tweaks as {controller number: offset}.
 """
 import collections
+import difflib
 import json
+import os
 import re
 import struct
 import sys
+
+REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'soundfonts', 'GeneralUser-GS.sf2')
 
 # ----------------------------------------------------------------------------------------
 # What the soundfont has.
@@ -504,6 +514,39 @@ DRUMS = """
 126 1 56 cut+10
 """
 
+# Other soundfonts: their kit table, keyed by the soundfont's file name, same format as DRUMS.
+DRUMS_BY_FONT = {
+    # SGM-V2.01: kits in bank 128. 0 standard 1, 1 standard 2, 2 standard 3, 8 room, 9 hip hop,
+    # 10 jungle, 11 techno, 13 house, 16 power, 24 electronic, 25 TR-808, 26 dance, 27 CR-78,
+    # 29 TR-707, 30 TR-909, 32 jazz, 40 brush, 48 orchestra, 49 ethnic, 50 kick & snare, 56 sfx.
+    # The unit's kits by name: 25 Analog, 26 Analog2, 27 Dance, 28 HipHop, 29 Jungle, 112 R&B,
+    # 113 Rock3, 126:0 and 126:1 SFX.
+    'SGM-V2.01.sf2': """
+127 0 0
+127 1 1
+127 2 2 cut-8
+127 3 0 cut+18
+127 8 8
+127 9 8 cut-20 rev+15
+127 16 16
+127 17 16 cut+12
+127 24 24
+127 25 25
+127 26 30
+127 27 26
+127 28 9
+127 29 10
+127 32 32
+127 33 32 cut-10
+127 40 40
+127 48 48
+127 112 2 cut+10
+127 113 16 cut-8
+126 0 56
+126 1 56 cut+10
+""",
+}
+
 # Words in a voice name that say how to change the base voice when no row above covers it.
 KEYWORDS = [
     (r'mello|soft|warm|dark|dk$|smooth|smth|light', ('cut-18', 'atk+6')),
@@ -522,10 +565,95 @@ SPREAD = [
 ]
 
 
+def unit_voices(path):
+    """The unit's voice list, or the voices an existing voice map names."""
+    data = json.load(open(path, encoding='utf-8'))
+    if isinstance(data, list):
+        return data
+    out = []
+    for key, e in data['voices'].items():
+        msb, lsb, prog = (int(x) for x in key.split(':'))
+        out.append({'program': prog + 1, 'bankMsb': msb, 'bankLsb': lsb, 'name': e['n'],
+                    'bank': 'sfx' if msb == 64 else 'normal'})
+    for key, e in data['drums'].items():
+        msb, prog = (int(x) for x in key.split(':'))
+        out.append({'program': prog + 1, 'bankMsb': msb, 'bankLsb': 0, 'name': e['n'],
+                    'bank': 'sfxkit' if msb == 126 else 'drum'})
+    return out
+
+
+def plain(name):
+    return re.sub(r'[^a-z0-9]+', ' ', name.lower()).strip()
+
+
+def similar(a, b):
+    return difflib.SequenceMatcher(None, plain(a), plain(b)).ratio()
+
+
+def placeholder(name):
+    return not plain(name)          # SGM pads its banks with presets named "-----"
+
+
+class Adapter:
+    """Moves the GeneralUser choices onto the soundfont being mapped."""
+    def __init__(self, presets, reference):
+        self.presets, self.reference = presets, reference
+        self.notes = collections.Counter()
+
+    def target(self, prog1, lsb, name, target, tweaks):
+        """(target, tweaks) for this soundfont. target is '.' or 'bank/program'."""
+        if self.reference is None:
+            return target, tweaks
+        if target != '.':
+            bank, p1 = (int(x) for x in target.split('/'))
+            want = self.reference.get((bank, p1 - 1), '')
+            have = self.presets.get((bank, p1 - 1))
+            if have is not None and not placeholder(have) and (bank == 0 or similar(want, have) >= 0.6):
+                self.notes['same preset'] += 1
+                return target, tweaks
+            if bank == 0:                   # another program's base voice: every GM font has it
+                self.notes['base voice'] += 1
+                return target, tweaks
+            p_target = p1
+        else:
+            p_target, want = prog1, ''
+
+        # A variation of the same program that the unit voice's name points at.
+        best, score = None, 0
+        for (bank, p), pname in self.presets.items():
+            if p == p_target - 1 and 0 < bank < 120 and not placeholder(pname):
+                sc = max(similar(name, pname), similar(want, pname))
+                if sc > score:
+                    best, score = (bank, p + 1), sc
+        if best and score >= 0.55:
+            self.notes['matching variation'] += 1
+            if not tweaks and similar(name, self.presets[(best[0], best[1] - 1)]) < 0.55:
+                tweaks = vary(name, prog1, lsb)    # several unit voices may share this preset
+            return '%d/%d' % best, tweaks
+        # The base voice of the chosen program; if it would sound just like the base, vary it.
+        self.notes['base with tweaks'] += 1
+        if not tweaks and p_target == prog1:
+            tweaks = vary(name, prog1, lsb)
+        return ('.' if p_target == prog1 else '0/%d' % p_target), tweaks
+
+
+def vary(name, prog1, lsb):
+    """Tonal changes from the voice name, or a fixed spread when the name gives no hint."""
+    for pat, t in KEYWORDS:
+        if re.search(pat, name, re.I):
+            return parse_tweaks(t)
+    return parse_tweaks(SPREAD[(prog1 * 131 + lsb * 17) % len(SPREAD)])
+
+
 def main():
     voices_path, sf_path, out_path = sys.argv[1:4]
-    voices = json.load(open(voices_path, encoding='utf-8'))
+    voices = unit_voices(voices_path)
     presets = soundfont_presets(sf_path)
+    font = os.path.basename(sf_path)
+    reference = None
+    if os.path.abspath(sf_path) != os.path.abspath(REFERENCE):
+        reference = soundfont_presets(REFERENCE)
+    adapt = Adapter(presets, reference)
 
     def check(bank, prog1, where):
         if (bank, prog1 - 1) not in presets:
@@ -562,7 +690,8 @@ def main():
                     tw = list(SPREAD[(prog1 * 131 + lsb * 17) % len(SPREAD)])
                     how['spread'] += 1
                 target, tweaks = '.', parse_tweaks(tw)
-                print('not in the table (%s): %d:%d %s -> %s' % (how.most_common(1)[0][0] if False else 'auto', prog1, lsb, v['name'], ' '.join(tw)))
+                print('not in the table: %d:%d %s -> %s' % (prog1, lsb, v['name'], ' '.join(tw)))
+            target, tweaks = adapt.target(prog1, lsb, v['name'], target, tweaks)
             entry = {'n': v['name']}
             if target != '.':
                 bank, p1 = (int(x) for x in target.split('/'))
@@ -576,24 +705,29 @@ def main():
             if not row:
                 raise SystemExit('no SFX row for %s' % v)
             parts = row[0].split()
-            bank, p1 = (int(x) for x in parts[1].split('/'))
+            target, tweaks = parts[1], parse_tweaks(parts[2:])
+            sfx_prog = int(target.split('/')[1])
+            target, tweaks = adapt.target(sfx_prog, 0, v['name'], target, tweaks)
+            bank, p1 = (0, sfx_prog) if target == '.' else (int(x) for x in target.split('/'))
             check(bank, p1, 'sfx %d' % v['program'])
             entry = {'n': v['name'], 'b': bank, 'p': p1 - 1}
-            if parts[2:]:
-                entry['t'] = parse_tweaks(parts[2:])
+            if tweaks:
+                entry['t'] = tweaks
             out['voices']['64:0:%d' % (v['program'] - 1)] = entry
             how['sfx'] += 1
 
-    kits = {(int(l.split()[0]), int(l.split()[1])): l.split()[2:] for l in DRUMS.strip().splitlines()}
+    table = DRUMS_BY_FONT.get(font, DRUMS)
+    kits = {(int(l.split()[0]), int(l.split()[1])): l.split()[2:] for l in table.strip().splitlines()}
     for v in voices:
         if v['bank'] in ('drum', 'sfxkit'):
             row = kits.get((v['bankMsb'], v['program'] - 1))
             if row is None:
                 raise SystemExit('no drum kit row for %s' % v)
-            gu = int(row[0])
-            if (120, gu) not in presets:
-                raise SystemExit('the soundfont has no drum kit %d' % gu)
-            entry = {'n': v['name'], 'p': gu}
+            kit = int(row[0])
+            name = presets.get((120, kit), presets.get((128, kit)))
+            if name is None or placeholder(name):
+                raise SystemExit('the soundfont has no drum kit %d' % kit)
+            entry = {'n': v['name'], 'p': kit}
             if row[1:]:
                 entry['t'] = parse_tweaks(row[1:])
             out['drums']['%d:%d' % (v['bankMsb'], v['program'] - 1)] = entry
@@ -601,6 +735,8 @@ def main():
 
     json.dump(out, open(out_path, 'w'), indent=0, sort_keys=True)
     print(dict(how), 'voices', len(out['voices']), 'drums', len(out['drums']))
+    if reference is not None:
+        print('adapted from GeneralUser GS:', dict(adapt.notes))
 
 
 if __name__ == '__main__':

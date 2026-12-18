@@ -215,8 +215,8 @@ server and the voice map.
 | `synth.js`, `sfengine.js` | Sound: MIDI and XG stream parser and engines (generic synth, soundfont via SpessaSynth) |
 | `logos/` | The Doffu cloud logo, which is Doffu's own artwork and is **not** under the GPL (see `logos/LICENSE.txt`) |
 | `vendor/` | Third party browser libraries, unmodified, with their licences |
-| `soundfonts/` | Put soundfonts here. Holds the voice map for GeneralUser GS |
-| `tools/buildvoicemap.py` | Builds the voice map that makes XG variation voices sound distinct |
+| `soundfonts/` | Put soundfonts here. Holds the voice maps for GeneralUser GS and SGM-V2.01 |
+| `tools/buildvoicemap.py` | Builds the voice maps that make XG variation voices sound distinct |
 | `EMU_STATUS.md`, `FRONTEND_STATUS.md` | The working logs: every finding, bug and decision, newest at the bottom |
 | `ARCHITECTURE.md` | How it fits together, for people who want to change it |
 | `scratch_panel/`, `scratch_ad/` | Throwaway scripts used while building the faceplate and a promo video. Safe to delete |
