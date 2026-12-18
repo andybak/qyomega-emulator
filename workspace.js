@@ -6,7 +6,7 @@
   const TYPES = ['maj7', 'maj', '6', 'm7(11)', 'maj7(9)', 'add9', 'm', 'm6', 'm7', 'm7♭5', 'mMaj7', 'm7(9)', 'madd9', '7', '7♯5', '7♭9', '7(9)', '7♯9', '7♯11', '7♭13', '7(13)', '7sus4', 'sus4', 'dim', 'aug', '6(9)', '7♭5'];
   const TRACKS = ['Drums 1', 'Drums 2', 'Percussion', 'Bass', 'Chord 1', 'Chord 2', 'Chord 3', 'Chord 4'];
   const initial = {
-    favorites: [], setlist: [], keepTempo: false, sectionGrid: 'bar', chordGrid: 'bar',
+    favorites: [], setlist: [], keepTempo: false, keepMutes: false, sectionGrid: 'bar', chordGrid: 'bar',
     pads: [[0, 1], [5, 1], [7, 1], [9, 6], [2, 6], [4, 6], [7, 13], [0, 6]],
     scenes: [{name:'Full', mask:0}, {name:'Rhythm', mask:240}, {name:'Drums', mask:248}, {name:'Break', mask:255}],
   };
@@ -16,6 +16,7 @@
     if (saved) {
       for (const key of ['favorites', 'setlist']) if (Array.isArray(saved[key])) prefs[key] = saved[key].filter(n => Number.isInteger(n) && n >= 1 && n <= 128);
       prefs.keepTempo = saved.keepTempo === true;
+      prefs.keepMutes = saved.keepMutes === true;
       for (const key of ['sectionGrid','chordGrid']) if (['quarter','half','bar','two','four'].includes(saved[key])) prefs[key]=saved[key];
       if (Array.isArray(saved.pads) && saved.pads.length === 8 && saved.pads.every(p => Array.isArray(p) && p[0]>=0 && p[0]<12 && p[1]>=0 && p[1]<TYPES.length)) prefs.pads = saved.pads;
       if (Array.isArray(saved.scenes) && saved.scenes.length === 4 && saved.scenes.every(s => Number.isInteger(s.mask) && s.mask>=0 && s.mask<=255)) prefs.scenes = saved.scenes;
@@ -64,7 +65,7 @@
             <div class="pad-heading"><span>Chord pads</span><button type="button" id="ws-store-pad" aria-pressed="false">Store chord</button></div><div id="ws-pads"></div>
           </section>
           <section class="mixer-panel" aria-label="Pattern tracks">
-            <div class="mixer-heading"><h2>Tracks</h2><div id="ws-scenes" aria-label="Mute scenes"></div><button type="button" id="ws-store-scene" aria-pressed="false">Store mutes</button><button type="button" id="ws-clear-solos">Clear solos</button></div>
+            <div class="mixer-heading"><h2>Tracks</h2><div id="ws-scenes" aria-label="Mute scenes"></div><button type="button" id="ws-store-scene" aria-pressed="false">Store mutes</button><button type="button" id="ws-clear-solos">Clear solos</button><label class="mixer-keep" title="Keep the mutes and solos set here when switching patterns"><input type="checkbox" id="ws-keep-mutes"> Keep mutes</label></div>
             <div id="ws-tracks"></div>
           </section>
         </div>
@@ -142,7 +143,7 @@
     }
     function launchPattern(n, element) {
       const tempo = state && state.tempo;
-      return command({action:'pattern', value:n}, element).then(() => {
+      return command(prefs.keepMutes?{action:'pattern', value:n, keepMutes:true}:{action:'pattern', value:n}, element).then(() => {
         if (prefs.keepTempo && tempo>=25 && tempo<=300) return command({action:'tempo', value:Math.round(tempo)});
       });
     }
@@ -176,6 +177,8 @@
     });
     get('ws-lock').checked = prefs.keepTempo;
     get('ws-lock').addEventListener('change', () => { prefs.keepTempo=get('ws-lock').checked; save(); });
+    get('ws-keep-mutes').checked = prefs.keepMutes;
+    get('ws-keep-mutes').addEventListener('change', () => { prefs.keepMutes=get('ws-keep-mutes').checked; save(); });
     let taps = [];
     get('ws-tap').addEventListener('click', () => {
       const now = performance.now();

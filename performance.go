@@ -117,11 +117,15 @@ type performanceCommand struct {
 	ChordType int    `json:"chordType"`
 	Grid      string `json:"grid,omitempty"`
 	OneBar    bool   `json:"oneBar,omitempty"`
+	KeepMutes bool   `json:"keepMutes,omitempty"` // carry the workspace's mute overlay to the new pattern
 }
 
 func (c performanceCommand) validate() error {
 	if c.OneBar && (c.Action != "section" || c.Grid == "") {
 		return fmt.Errorf("one-bar actions require a section and launch grid")
+	}
+	if c.KeepMutes && c.Action != "pattern" {
+		return fmt.Errorf("only a pattern change can keep mutes")
 	}
 	if c.Grid != "" && ((c.Action != "section" && c.Action != "chord") || launchGridTicks(c.Grid, 1920) == 0) {
 		return fmt.Errorf("invalid launch grid")
@@ -424,7 +428,18 @@ func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) err
 		return s.performanceTap(ctx, "STOP")
 	case "pattern":
 		s.performanceField(0)
-		return s.performanceNumber(ctx, c.Value)
+		if c.KeepMutes {
+			s.mu.Lock()
+			s.patternCarry = &patternCarry{Style: s.m.Bus.Read8(patternWorkspace + 10), Epoch: s.epoch}
+			s.mu.Unlock()
+		}
+		err := s.performanceNumber(ctx, c.Value)
+		s.mu.Lock()
+		if c := s.patternCarry; c != nil && (err != nil || s.m.Bus.Read8(patternWorkspace+10) == c.Style) {
+			s.patternCarry = nil // no change of pattern to carry the overlay across
+		}
+		s.mu.Unlock()
+		return err
 	case "section":
 		s.mu.Lock()
 		mode := s.m.Bus.Read8(0x403CCE)
@@ -461,21 +476,28 @@ func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) err
 		}
 		s.m.Bus.Write8(address, flags)
 		s.refreshPerformanceMutes()
+		s.setOverlay(c.Track)
 		s.mu.Unlock()
 		return nil
 	case "solo":
 		s.mu.Lock()
 		current := s.m.Bus.Read8(patternWorkspace+48+uint32(c.Track))&0x20 != 0
 		s.mu.Unlock()
-		if current == (c.Value == 1) {
-			return nil
+		if current != (c.Value == 1) {
+			s.performanceField(uint16(c.Track))
+			defer func() { s.mu.Lock(); s.m.Keys.Press("SHIFT", false); s.mu.Unlock() }()
+			if err := s.performanceKey(ctx, "SHIFT", true); err != nil {
+				return err
+			}
+			if err := s.performanceTap(ctx, "INC/YES"); err != nil {
+				return err
+			}
 		}
-		s.performanceField(uint16(c.Track))
-		defer func() { s.mu.Lock(); s.m.Keys.Press("SHIFT", false); s.mu.Unlock() }()
-		if err := s.performanceKey(ctx, "SHIFT", true); err != nil {
-			return err
-		}
-		return s.performanceTap(ctx, "INC/YES")
+		// Also when already set: a solo the pattern brought becomes the overlay's.
+		s.mu.Lock()
+		s.setOverlay(c.Track)
+		s.mu.Unlock()
+		return nil
 	case "volume":
 		s.performanceField(uint16(24 + c.Track))
 		return s.performanceNumber(ctx, c.Value)
@@ -493,8 +515,16 @@ func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) err
 			s.m.Bus.Write8(address, flags)
 		}
 		s.refreshPerformanceMutes()
+		// A scene sets every track's mute and clears the solo of a track it mutes.
+		o := s.overlay()
+		for i := range o {
+			if c.Value&(1<<i) != 0 {
+				o[i] = trackMute
+			} else {
+				o[i] &= trackSolo
+			}
+		}
 		s.mu.Unlock()
-
 	}
 	return nil
 }

@@ -172,17 +172,25 @@ func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
 // This runs inside the existing machine goroutine. Browser timers and network
 // delays do not participate in launching an accepted command.
 func (s *Server) runPerformanceSlice() error {
-	if s.sectionLaunch == nil && s.chordLaunch == nil {
-		return s.m.Run(runSlice)
-	}
 	b := s.m.Bus
-	if b.Read8(0x403CCE) != 1 || b.Read8(sequencerPlaying) == 0 || s.sysexBusy.Load() {
-		s.sectionLaunch, s.chordLaunch = nil, nil
+	if s.patternCarry != nil {
+		s.carryPatternTracks(false)
+	}
+	if s.sectionLaunch != nil || s.chordLaunch != nil {
+		if b.Read8(0x403CCE) != 1 || b.Read8(sequencerPlaying) == 0 || s.sysexBusy.Load() {
+			s.sectionLaunch, s.chordLaunch = nil, nil
+		}
+	}
+	if s.sectionLaunch == nil && s.chordLaunch == nil && s.patternCarry == nil {
 		return s.m.Run(runSlice)
 	}
 	for i := 0; i < runSlice; i++ {
 		pc := s.m.CPU.PC &^ 1
-		if pc == 0x0CDE58 || pc == 0x0CDF78 {
+		service := pc == 0x0CDE58 || pc == 0x0CDF78
+		if s.patternCarry != nil {
+			s.carryPatternTracks(service)
+		}
+		if service && (s.sectionLaunch != nil || s.chordLaunch != nil) {
 			if b.Read8(sequencerPlaying) == 0 || b.Read8(0x403CCE) != 1 {
 				s.sectionLaunch, s.chordLaunch = nil, nil
 				return s.m.Run(runSlice - i)

@@ -31,6 +31,7 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
 .tempo-control { display: grid; grid-template-columns: auto 72px auto; align-items: center; gap: 6px; font-size: 12px; }
 #ws-tempo { width: 72px; font-size: 17px !important; }
 .tempo-lock { grid-column: 2 / -1; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.mixer-keep { color: var(--muted); display: flex; align-items: center; gap: 4px; font-size: 0.85rem; }
 .master-audio { display: flex; align-items: center; gap: 16px; font-size: 12px; }
 .master-audio label { display: flex; align-items: center; gap: 9px; }
 #workspace #sound { animation: none; min-width: 56px; }

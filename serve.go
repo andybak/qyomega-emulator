@@ -53,6 +53,8 @@ type Server struct {
 	performanceBusy atomic.Bool
 	sectionLaunch   *performanceLaunch
 	chordLaunch     *performanceLaunch
+	patternCarry    *patternCarry
+	msOverlay       msOverlay
 	// progress of the transfer in progress, for the page
 	sysexDone, sysexTotal atomic.Int64
 	// wall clock limits for one SysEx exchange: how long the output must stay
