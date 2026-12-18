@@ -37,7 +37,10 @@ pick (see below); until you press Enable it does nothing.
    Linux. A program you build yourself is not blocked by macOS.
 3. **Download the firmware.** Get the [QY100 v1.37 update ZIP hosted by JayB](https://www.jaybmusic.net/Downloads/QY100_1.37.zip)
    and unzip it to get `_QY100_v137.mid`. The emulator accepts this MIDI update file or a 2 MiB flash image made from it.
-4. **Start it:** `./emu serve` (Windows: `.\emu.exe serve`) and open http://127.0.0.1:8100/ . The
+4. **Start it:** `./start.sh` (Windows: `start.cmd`, or double-click it) builds the program, starts
+   the server and opens http://127.0.0.1:8100/ in your browser. By hand: `./emu serve` (Windows:
+   `.\emu.exe serve`) and open that address. The script passes its arguments on, so
+   `./start.sh --fresh 127.0.0.1:8101` works too. The
    first page is a setup screen: drop the firmware file on it. The unit boots (about 35 seconds the
    first time, about a second after that) and the page turns into the emulator.
 5. **Optional, for better sound:** put a General MIDI soundfont (`.sf2`, `.sf3`, `.dls`) in
