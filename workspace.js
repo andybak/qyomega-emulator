@@ -142,10 +142,12 @@
       return request;
     }
     function launchPattern(n, element) {
-      const tempo = state && state.tempo;
-      return command(prefs.keepMutes?{action:'pattern', value:n, keepMutes:true}:{action:'pattern', value:n}, element).then(() => {
-        if (prefs.keepTempo && tempo>=25 && tempo<=300) return command({action:'tempo', value:Math.round(tempo)});
-      });
+      // The server carries mutes and tempo across the load, which during playback
+      // happens at the next bar line, after this request has returned.
+      const data={action:'pattern', value:n};
+      if (prefs.keepMutes) data.keepMutes=true;
+      if (prefs.keepTempo) data.keepTempo=true;
+      return command(data, element);
     }
     const grids=[['quarter','¼ bar'],['half','½ bar'],['bar','1 bar'],['two','2 bars'],['four','4 bars']];
     for (const kind of ['section','chord']) {

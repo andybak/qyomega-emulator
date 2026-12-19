@@ -20,12 +20,20 @@ type msOverlay struct {
 	Flags [8]byte
 }
 
-// A pattern command waiting for the firmware to load the new style.
+// A pattern command waiting for the firmware to load the new style, and what
+// it carries across the load.
 type patternCarry struct {
-	Style byte // the style playing when the pattern command arrived
-	Epoch int
-	Seen  bool // the firmware has queued the new style
+	Style     byte // the style playing when the pattern command arrived
+	Epoch     int
+	Seen      bool // the firmware has queued the new style
+	KeepMutes bool
+	KeepTempo bool
+	Tempo     uint16 // tenths of a BPM, as in the pattern header
 }
+
+// The v1.37 routine that applies the pattern header's tempo to the sequencer,
+// as the panel's tempo field does after an edit.
+const applyPatternTempo = 0x0CB258
 
 // Caller holds s.mu.
 func (s *Server) overlay() *[8]byte {
@@ -63,25 +71,44 @@ func (s *Server) applyOverlay() {
 // Caller holds s.mu. The firmware writes the new style number, raises the
 // queued flag, runs the loader and clears the flag, also when stopped. The
 // carry waits to see that flag rise and fall, so it never lands inside a load.
-// During playback the overlay goes on at a sequencer service boundary: the
-// loader runs at the bar line and the new pattern's first notes follow the
-// next boundary, so they already play with the overlay. Called at every
-// instruction while pending.
-func (s *Server) carryPatternTracks(atService bool) {
+// The loader replaces the mutes and the tempo with the new style's. During
+// playback the kept ones go back at a sequencer service boundary: the loader
+// runs at the bar line and the new pattern's first notes follow the next
+// boundary, so they already play with them. Until the loader runs, the kept
+// tempo follows the live one, so a tempo change made while the switch is
+// queued is kept. Called at every instruction while pending.
+func (s *Server) carryPatternTracks(atService bool) error {
 	c := s.patternCarry
 	b := s.m.Bus
 	if s.epoch != c.Epoch || b.Read8(0x403CCE) != 1 {
 		s.patternCarry = nil
-		return
+		return nil
 	}
 	changed := b.Read8(patternWorkspace+10) != c.Style
 	queued := b.Read8(patternWorkspace+5) != 0
+	playing := b.Read8(sequencerPlaying) != 0
 	if changed && queued {
 		c.Seen = true
-		return
 	}
-	if c.Seen && (b.Read8(sequencerPlaying) == 0 || atService) {
+	if !c.Seen || queued {
+		if playing && atService { // the loader runs between service boundaries
+			c.Tempo = b.Read16(patternHeader)
+		}
+		return nil
+	}
+	if playing && !atService {
+		return nil
+	}
+	s.patternCarry = nil
+	if c.KeepMutes {
 		s.applyOverlay()
-		s.patternCarry = nil
 	}
+	if c.KeepTempo && b.Read16(patternHeader) != c.Tempo {
+		b.Write16(patternHeader, c.Tempo)
+		if err := s.callPerformanceFirmware(applyPatternTempo); err != nil {
+			return err
+		}
+		b.Write8(0x4084B8, b.Read8(0x4084B8)|0x10) // redraw the tempo on the panel
+	}
+	return nil
 }

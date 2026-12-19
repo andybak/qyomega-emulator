@@ -108,3 +108,62 @@ func TestPatternSwitchKeepsMuteOverlay(t *testing.T) {
 	do(performanceCommand{Action: "pattern", Value: 9})
 	expect("switch without keeping mutes", 0, 0)
 }
+
+func TestPatternSwitchKeepsTempo(t *testing.T) {
+	s := NewServer(bootSnapshotMachine(t))
+	go s.Run()
+	defer s.Stop()
+	ctx := context.Background()
+	do := func(c performanceCommand) {
+		t.Helper()
+		if err := s.applyPerformance(ctx, c); err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
+	}
+	state := func() performanceState {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.performanceState(false)
+	}
+	settle := func() {
+		t.Helper()
+		for i := 0; i < 40 && state().Queued; i++ {
+			if err := s.performanceWait(ctx, 500000); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.performanceWait(ctx, 1000000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The displayed tempo, the sequencer's copy and the playback timer's must agree.
+	expect := func(when string, bpm int, style int) {
+		t.Helper()
+		st := state()
+		s.mu.Lock()
+		sequencer, timer := s.m.Bus.Read16(0x407310), s.m.Bus.Read16(0x409B3A)
+		playing := s.m.Bus.Read8(sequencerPlaying) != 0
+		s.mu.Unlock()
+		if st.Style != style || st.Tempo != float64(bpm) || sequencer != uint16(bpm*10) || (playing && timer != uint16(bpm*10)) {
+			t.Fatalf("%s: style %d tempo %v, sequencer %d, timer %d; want style %d at %d", when, st.Style, st.Tempo, sequencer, timer, style, bpm)
+		}
+	}
+	do(performanceCommand{Action: "enter"})
+	do(performanceCommand{Action: "pattern", Value: 4})
+	do(performanceCommand{Action: "tempo", Value: 150})
+	do(performanceCommand{Action: "pattern", Value: 12, KeepTempo: true})
+	expect("stopped switch", 150, 12)
+
+	do(performanceCommand{Action: "play"})
+	do(performanceCommand{Action: "pattern", Value: 30, KeepTempo: true})
+	do(performanceCommand{Action: "tempo", Value: 140}) // while the switch waits for the bar line
+	settle()
+	expect("playing switch", 140, 30)
+
+	do(performanceCommand{Action: "pattern", Value: 4})
+	settle()
+	if st := state(); st.Style != 4 || st.Tempo == 140 {
+		t.Fatalf("a switch without keeping tempo kept it: %+v", st)
+	}
+	do(performanceCommand{Action: "stop"})
+}

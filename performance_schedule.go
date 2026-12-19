@@ -174,7 +174,9 @@ func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
 func (s *Server) runPerformanceSlice() error {
 	b := s.m.Bus
 	if s.patternCarry != nil {
-		s.carryPatternTracks(false)
+		if err := s.carryPatternTracks(false); err != nil {
+			return err
+		}
 	}
 	if s.sectionLaunch != nil || s.chordLaunch != nil {
 		if b.Read8(0x403CCE) != 1 || b.Read8(sequencerPlaying) == 0 || s.sysexBusy.Load() {
@@ -188,7 +190,9 @@ func (s *Server) runPerformanceSlice() error {
 		pc := s.m.CPU.PC &^ 1
 		service := pc == 0x0CDE58 || pc == 0x0CDF78
 		if s.patternCarry != nil {
-			s.carryPatternTracks(service)
+			if err := s.carryPatternTracks(service); err != nil {
+				return err
+			}
 		}
 		if service && (s.sectionLaunch != nil || s.chordLaunch != nil) {
 			if b.Read8(sequencerPlaying) == 0 || b.Read8(0x403CCE) != 1 {

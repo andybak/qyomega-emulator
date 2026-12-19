@@ -118,14 +118,15 @@ type performanceCommand struct {
 	Grid      string `json:"grid,omitempty"`
 	OneBar    bool   `json:"oneBar,omitempty"`
 	KeepMutes bool   `json:"keepMutes,omitempty"` // carry the workspace's mute overlay to the new pattern
+	KeepTempo bool   `json:"keepTempo,omitempty"` // carry the current tempo to the new pattern
 }
 
 func (c performanceCommand) validate() error {
 	if c.OneBar && (c.Action != "section" || c.Grid == "") {
 		return fmt.Errorf("one-bar actions require a section and launch grid")
 	}
-	if c.KeepMutes && c.Action != "pattern" {
-		return fmt.Errorf("only a pattern change can keep mutes")
+	if (c.KeepMutes || c.KeepTempo) && c.Action != "pattern" {
+		return fmt.Errorf("only a pattern change can keep mutes or tempo")
 	}
 	if c.Grid != "" && ((c.Action != "section" && c.Action != "chord") || launchGridTicks(c.Grid, 1920) == 0) {
 		return fmt.Errorf("invalid launch grid")
@@ -428,15 +429,16 @@ func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) err
 		return s.performanceTap(ctx, "STOP")
 	case "pattern":
 		s.performanceField(0)
-		if c.KeepMutes {
+		if c.KeepMutes || c.KeepTempo {
 			s.mu.Lock()
-			s.patternCarry = &patternCarry{Style: s.m.Bus.Read8(patternWorkspace + 10), Epoch: s.epoch}
+			s.patternCarry = &patternCarry{Style: s.m.Bus.Read8(patternWorkspace + 10), Epoch: s.epoch,
+				KeepMutes: c.KeepMutes, KeepTempo: c.KeepTempo, Tempo: s.m.Bus.Read16(patternHeader)}
 			s.mu.Unlock()
 		}
 		err := s.performanceNumber(ctx, c.Value)
 		s.mu.Lock()
 		if c := s.patternCarry; c != nil && (err != nil || s.m.Bus.Read8(patternWorkspace+10) == c.Style) {
-			s.patternCarry = nil // no change of pattern to carry the overlay across
+			s.patternCarry = nil // no change of pattern to carry anything across
 		}
 		s.mu.Unlock()
 		return err
