@@ -6,7 +6,7 @@
   const TYPES = ['maj7', 'maj', '6', 'm7(11)', 'maj7(9)', 'add9', 'm', 'm6', 'm7', 'm7♭5', 'mMaj7', 'm7(9)', 'madd9', '7', '7♯5', '7♭9', '7(9)', '7♯9', '7♯11', '7♭13', '7(13)', '7sus4', 'sus4', 'dim', 'aug', '6(9)', '7♭5'];
   const TRACKS = ['Drums 1', 'Drums 2', 'Percussion', 'Bass', 'Chord 1', 'Chord 2', 'Chord 3', 'Chord 4'];
   const initial = {
-    favorites: [], setlist: [], keepTempo: false, keepMutes: false, sectionGrid: 'bar', chordGrid: 'bar',
+    favorites: [], setlist: [], keepTempo: false, keepMutes: false, sectionGrid: 'bar', chordGrid: 'bar', transitionLengths: ['two','two','two','two','two','two'],
     pads: [[0, 1], [5, 1], [7, 1], [9, 6], [2, 6], [4, 6], [7, 13], [0, 6]],
     scenes: [{name:'Full', mask:0}, {name:'Rhythm', mask:240}, {name:'Drums', mask:248}, {name:'Break', mask:255}],
   };
@@ -17,7 +17,9 @@
       for (const key of ['favorites', 'setlist']) if (Array.isArray(saved[key])) prefs[key] = saved[key].filter(n => Number.isInteger(n) && n >= 1 && n <= 128);
       prefs.keepTempo = saved.keepTempo === true;
       prefs.keepMutes = saved.keepMutes === true;
-      for (const key of ['sectionGrid','chordGrid']) if (['quarter','half','bar','two','four'].includes(saved[key])) prefs[key]=saved[key];
+      const gridValue = g => ['quarter','half','bar','two','four'].includes(g);
+      for (const key of ['sectionGrid','chordGrid']) if (gridValue(saved[key])) prefs[key] = saved[key];
+      if (Array.isArray(saved.transitionLengths) && saved.transitionLengths.length === 6 && saved.transitionLengths.every(gridValue)) prefs.transitionLengths = saved.transitionLengths;
       if (Array.isArray(saved.pads) && saved.pads.length === 8 && saved.pads.every(p => Array.isArray(p) && p[0]>=0 && p[0]<12 && p[1]>=0 && p[1]<TYPES.length)) prefs.pads = saved.pads;
       if (Array.isArray(saved.scenes) && saved.scenes.length === 4 && saved.scenes.every(s => Number.isInteger(s.mask) && s.mask>=0 && s.mask<=255)) prefs.scenes = saved.scenes;
     }
@@ -58,7 +60,7 @@
           <div id="ws-setlist"></div>
         </aside>
         <div class="performance-body">
-          <section class="section-panel" aria-label="Pattern sections"><div class="section-heading"><h2>Sections</h2><label class="launch-grid">Launch on <select id="ws-section-grid" aria-label="Section launch boundary"></select></label><span id="ws-transition"></span><button type="button" id="ws-cancel-section" hidden>Cancel</button></div><div id="ws-one-bar" role="group" aria-label="One-bar section actions"></div><div id="ws-sections"></div></section>
+          <section class="section-panel" aria-label="Pattern sections"><div class="section-heading"><h2>Sections</h2><label class="launch-grid">Change in <select id="ws-section-grid" aria-label="Section change boundary"></select></label><span id="ws-transition"></span><button type="button" id="ws-cancel-section" hidden>Cancel</button></div><div id="ws-transition-lengths" role="group" aria-label="How long each transition plays before moving on"></div><div id="ws-one-bar" role="group" aria-label="One-bar section actions"></div><div id="ws-sections"></div></section>
           <section class="harmony-panel" aria-label="Chords">
             <div class="chord-heading"><h2>Chord</h2><strong id="ws-current-chord">—</strong><label class="launch-grid">Launch on <select id="ws-chord-grid" aria-label="Chord launch boundary"></select></label><span id="ws-chord-pending"></span><button type="button" id="ws-cancel-chord" hidden>Cancel</button></div>
             <div class="chord-input"><div id="ws-roots" aria-label="Chord root"></div><select id="ws-chord-type" aria-label="Chord type"></select><button type="button" id="ws-chord-apply">Play chord</button></div>
@@ -150,20 +152,35 @@
       return command(data, element);
     }
     const grids=[['quarter','¼ bar'],['half','½ bar'],['bar','1 bar'],['two','2 bars'],['four','4 bars']];
+    // Re-time a queued launch when its boundary changes.
+    // Send a queued launch again with a changed boundary or transition length.
+    const retime=(kind,change,matches)=>{
+      const queued=state&&state[kind+'Launch'];
+      if (!queued || queued.followUp || !matches(queued)) return;
+      const data={action:kind,value:queued.value,root:queued.root,chordType:queued.chordType,grid:queued.grid};
+      if (queued.oneBar) Object.assign(data,{oneBar:true,length:prefs.transitionLengths[queued.source]});
+      command(Object.assign(data,change)).catch(()=>{});
+    };
     for (const kind of ['section','chord']) {
       const select=get('ws-'+kind+'-grid');
       for (const [value,label] of grids) select.add(new Option(label,value));
       select.value=prefs[kind+'Grid'];
-      select.addEventListener('change',()=>{
-        prefs[kind+'Grid']=select.value;save();
-        const queued=state&&state[kind+'Launch'];
-        if (queued && !queued.followUp) command({action:kind,value:queued.value,root:queued.root,chordType:queued.chordType,grid:select.value,oneBar:queued.oneBar===true}).catch(()=>{});
-      });
-      get('ws-cancel-'+kind).addEventListener('click',()=>command({action:kind==='section'?'cancelSection':'cancelChord'}).catch(()=>{}));
+      select.addEventListener('change',()=>{prefs[kind+'Grid']=select.value;save();retime(kind,{grid:select.value},()=>true);});
     }
+    // Each transition column sets how long its first section plays before moving on.
+    ONE_BAR.forEach((name,i)=>{
+      const select=document.createElement('select');
+      select.setAttribute('aria-label',name+': how long '+SECTIONS[i]+' plays');
+      select.title='How long '+SECTIONS[i]+' plays before '+(i===5?'stopping':'moving on to '+SECTIONS[[1,2,1,2,1][i]]);
+      for (const [value,label] of grids) select.add(new Option(label,value));
+      select.value=prefs.transitionLengths[i];
+      select.addEventListener('change',()=>{prefs.transitionLengths[i]=select.value;save();retime('section',{length:select.value},q=>q.oneBar&&q.source===i);});
+      get('ws-transition-lengths').append(select);
+    });
+    for (const kind of ['section','chord']) get('ws-cancel-'+kind).addEventListener('click',()=>command({action:kind==='section'?'cancelSection':'cancelChord'}).catch(()=>{}));
     const oneBarButtons = ONE_BAR.map((name, i) => {
-      const el = button(name, () => command({action:'section', value:i, grid:prefs.sectionGrid, oneBar:true}, el).catch(() => {}));
-      el.title='Play one bar of '+SECTIONS[i]+', then '+(i===5?'stop':SECTIONS[[1,2,1,2,1][i]])+'.';
+      const el = button(name, () => command({action:'section', value:i, grid:prefs.sectionGrid, oneBar:true, length:prefs.transitionLengths[i]}, el).catch(() => {}));
+      el.title='Play '+SECTIONS[i]+' for the length set above, then '+(i===5?'stop':SECTIONS[[1,2,1,2,1][i]])+'.';
       el.setAttribute('aria-label',el.title);
       get('ws-one-bar').append(el); return el;
     });

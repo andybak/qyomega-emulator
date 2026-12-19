@@ -56,7 +56,7 @@ func TestPerformanceLaunchGrids(t *testing.T) {
 			}
 			for i := 0; i < 5000 && (s.sectionLaunch != nil || s.chordLaunch != nil); i++ {
 				before := m.Bus.Read32(0x408DF2)
-				if int32(before-due) < 0 && (m.Bus.Read8(0x404C00) != oldRoot || m.Bus.Read8(patternWorkspace+11) != oldSection) {
+				if int32(before+launchLookahead-due) < 0 && (m.Bus.Read8(0x404C00) != oldRoot || m.Bus.Read8(patternWorkspace+11) != oldSection) {
 					t.Fatal("launch applied early")
 				}
 				if err := s.runPerformanceSlice(); err != nil {
@@ -70,7 +70,7 @@ func TestPerformanceLaunchGrids(t *testing.T) {
 				t.Fatal("the new section emitted notes before the queued chord was applied")
 			}
 			actual := m.Bus.Read32(0x408DF2)
-			if int32(actual-due) < 0 || actual-due > 12 {
+			if int32(actual+launchLookahead-due) < 0 || int32(actual-due) > 12 {
 				t.Fatalf("launch at %d, wanted %d", actual, due)
 			}
 			if m.Bus.Read8(patternWorkspace+11) != 2 || m.Bus.Read8(0x404C00) != 5 || m.Bus.Read8(0x404C01) != 6 {

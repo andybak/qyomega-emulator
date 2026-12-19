@@ -83,7 +83,7 @@ func (s *Server) queuePerformanceLaunchLocked(command performanceCommand) error 
 			if err := s.callPerformanceFirmware(0x0C8E22); err != nil {
 				return err
 			}
-			s.scheduleSectionFollowUp(command.Value, s.m.Bus.Read32(sequencerClock))
+			s.scheduleSectionFollowUp(command, s.m.Bus.Read32(sequencerClock))
 		} else if command.Action == "section" {
 			s.sectionLaunch = nil
 		}
@@ -103,17 +103,23 @@ func (s *Server) queuePerformanceLaunchLocked(command performanceCommand) error 
 	return nil
 }
 
-// The second step is one bar after the accepted launch, independent of the
-// launch grid. It shares the section slot so a new section choice replaces it.
-func (s *Server) scheduleSectionFollowUp(source int, started uint32) {
+// The second step follows the transition's length (a bar unless it says
+// otherwise) after the accepted launch, independent of the launch grid. It
+// shares the section slot so a new section choice replaces it.
+func (s *Server) scheduleSectionFollowUp(transition performanceCommand, started uint32) {
 	b := s.m.Bus
+	source := transition.Value
 	target := [...]int{1, 2, 1, 2, 1, -1}[source]
 	command := performanceCommand{Action: "section", Value: target}
 	if target == -1 {
 		command.Action = "stop"
 	}
 	barTicks := uint32(b.Read16(sequencerBarTicks))
-	s.sectionLaunch = &performanceLaunch{Command: command, Due: started + barTicks, Style: b.Read8(patternWorkspace + 10), BarTicks: barTicks, FollowUp: true, Source: source}
+	length := barTicks
+	if transition.Length != "" {
+		length = launchGridTicks(transition.Length, barTicks)
+	}
+	s.sectionLaunch = &performanceLaunch{Command: command, Due: started + length, Style: b.Read8(patternWorkspace + 10), BarTicks: barTicks, FollowUp: true, Source: source}
 }
 
 // Call a fixed v1.37 musical entry point at a sequencer service
@@ -169,6 +175,9 @@ func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
 	return nil
 }
 
+// Service boundaries normally come every tick or two.
+const launchLookahead = 3
+
 // This runs inside the existing machine goroutine. Browser timers and network
 // delays do not participate in launching an accepted command.
 func (s *Server) runPerformanceSlice() error {
@@ -199,7 +208,12 @@ func (s *Server) runPerformanceSlice() error {
 				s.sectionLaunch, s.chordLaunch = nil, nil
 				return s.m.Run(runSlice - i)
 			}
-			now := b.Read32(sequencerClock)
+			// Launch at the last service boundary before the due tick. The
+			// firmware keeps a newly loaded section aligned with the bar, so a
+			// tick or two early costs nothing, while a section reaching its own
+			// loop point on the same bar line holds the next boundary back by
+			// tens of ticks, which would skip the new section's downbeat.
+			now := b.Read32(sequencerClock) + launchLookahead
 			section, chord := s.sectionLaunch, s.chordLaunch
 			if section != nil && section.Command.Action == "section" && chord != nil && int32(now-section.Due) >= 0 && int32(now-chord.Due) >= 0 && section.Style == chord.Style && b.Read8(patternWorkspace+10) == section.Style && uint32(b.Read16(sequencerBarTicks)) == section.BarTicks && section.BarTicks == chord.BarTicks {
 				// The section loader reads its initial harmony before emitting any
@@ -225,7 +239,7 @@ func (s *Server) runPerformanceSlice() error {
 						return err
 					}
 					if job.Command.OneBar {
-						s.scheduleSectionFollowUp(job.Command.Value, job.Due)
+						s.scheduleSectionFollowUp(job.Command, job.Due)
 					}
 				}
 			}
