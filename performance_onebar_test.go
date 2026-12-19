@@ -119,3 +119,67 @@ func TestPerformanceOneBarCanBeReplaced(t *testing.T) {
 		t.Fatal("the replaced ending's follow-up still stopped playback")
 	}
 }
+
+// Transitions start and stop playback through the firmware's routines. The
+// panel's PLAY and STOP keys, which the workspace's buttons press, must keep
+// working afterwards on the pattern and mixer screens.
+func TestPerformanceTransportAfterTransitions(t *testing.T) {
+	s := NewServer(bootSnapshotMachine(t))
+	go s.Run()
+	defer s.Stop()
+	ctx := context.Background()
+	do := func(c performanceCommand) {
+		t.Helper()
+		if err := s.applyPerformance(ctx, c); err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
+	}
+	playing := func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.m.Bus.Read8(sequencerPlaying) != 0 }
+	launch := func(c performanceCommand) {
+		t.Helper()
+		s.mu.Lock()
+		err := s.queuePerformanceLaunchLocked(c)
+		s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	do(performanceCommand{Action: "enter"})
+	do(performanceCommand{Action: "pattern", Value: 4})
+	for _, mixer := range []bool{false, true} {
+		if err := s.performancePage(ctx, mixer); err != nil {
+			t.Fatal(err)
+		}
+		launch(performanceCommand{Action: "section", Value: 0, Grid: "bar", OneBar: true, Length: "four"})
+		if !playing() {
+			t.Fatal("a transition from stop did not start playback")
+		}
+		if err := s.performanceTap(ctx, "STOP"); err != nil { // the key alone, without the fallback
+			t.Fatal(err)
+		}
+		if playing() {
+			t.Fatalf("mixer %v: STOP was ignored after a transition started playback", mixer)
+		}
+		do(performanceCommand{Action: "play"})
+		if !playing() {
+			t.Fatalf("mixer %v: Play did not start", mixer)
+		}
+		launch(performanceCommand{Action: "section", Value: 5, Grid: "quarter", OneBar: true, Length: "quarter"})
+		for i := 0; i < 40 && playing(); i++ {
+			if err := s.performanceWait(ctx, 500000); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if playing() {
+			t.Fatal("End → Stop did not stop")
+		}
+		do(performanceCommand{Action: "play"})
+		if !playing() {
+			t.Fatalf("mixer %v: PLAY was ignored after End → Stop", mixer)
+		}
+		do(performanceCommand{Action: "stop"})
+		if playing() {
+			t.Fatalf("mixer %v: Stop did not stop", mixer)
+		}
+	}
+}

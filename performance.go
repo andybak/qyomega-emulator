@@ -430,7 +430,7 @@ func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) err
 	case "play":
 		return s.performanceTap(ctx, "PLAY")
 	case "stop":
-		return s.performanceTap(ctx, "STOP")
+		return s.performanceStop(ctx)
 	case "pattern":
 		s.performanceField(0)
 		if c.KeepMutes || c.KeepTempo {
@@ -531,6 +531,41 @@ func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) err
 			}
 		}
 		s.mu.Unlock()
+	}
+	return nil
+}
+
+// Press STOP as the panel does. In pattern mode, if playback carries on (the
+// panel ignores STOP on a screen that does not show playback), stop it the
+// way End → Stop does: the firmware's stop routine at the next sequencer
+// service boundary.
+func (s *Server) performanceStop(ctx context.Context) error {
+	if err := s.performanceTap(ctx, "STOP"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	b := s.m.Bus
+	stuck := b.Read8(0x403CCE) == 1 && b.Read8(sequencerPlaying) != 0
+	if stuck {
+		s.sectionLaunch = &performanceLaunch{
+			Command:  performanceCommand{Action: "stop", Value: -1},
+			Due:      b.Read32(sequencerClock),
+			Style:    b.Read8(patternWorkspace + 10),
+			BarTicks: uint32(b.Read16(sequencerBarTicks)),
+			FollowUp: true, Source: -1, // shown as a pending Stop
+		}
+	}
+	s.mu.Unlock()
+	for i := 0; stuck && i < 40; i++ {
+		if err := s.performanceWait(ctx, 50000); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		stuck = b.Read8(sequencerPlaying) != 0
+		s.mu.Unlock()
+	}
+	if stuck {
+		return fmt.Errorf("playback did not stop")
 	}
 	return nil
 }

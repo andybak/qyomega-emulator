@@ -83,6 +83,7 @@ func (s *Server) queuePerformanceLaunchLocked(command performanceCommand) error 
 			if err := s.callPerformanceFirmware(0x0C8E22); err != nil {
 				return err
 			}
+			s.syncPanelPlayState()
 			s.scheduleSectionFollowUp(command, s.m.Bus.Read32(sequencerClock))
 		} else if command.Action == "section" {
 			s.sectionLaunch = nil
@@ -146,6 +147,25 @@ func (s *Server) callPerformanceFirmware(address uint32) error {
 	return fmt.Errorf("firmware performance call did not return")
 }
 
+// Caller holds s.mu. The pattern and mixer screens each have a stopped and a
+// playing form (bit 0 set while playing), and the PLAY and STOP keys only act
+// on the matching one. The firmware's play and stop routines leave the screen
+// alone, so after calling them show the form that matches the sequencer.
+func (s *Server) syncPanelPlayState() {
+	b := s.m.Bus
+	screen := b.Read16(panelScreen)
+	if screen&^1 != 0x12 && screen&^1 != 0x56 {
+		return
+	}
+	if b.Read8(sequencerPlaying) != 0 {
+		screen |= 1
+	} else {
+		screen &^= 1
+	}
+	b.Write16(panelScreen, screen)
+	b.Write8(0x4084B8, b.Read8(0x4084B8)|0x14)
+}
+
 // Caller holds s.mu. These are the original section-transition and chord-commit
 // routines. They load phrases, recalculate chord note mappings and retune held
 // notes through the same paths used by the original panel.
@@ -169,6 +189,7 @@ func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
 		if err := s.callPerformanceFirmware(0x0C908C); err != nil {
 			return err
 		}
+		s.syncPanelPlayState()
 		s.sectionLaunch, s.chordLaunch = nil, nil
 	}
 	b.Write8(0x4084B8, b.Read8(0x4084B8)|0x14)
