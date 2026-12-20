@@ -11,12 +11,17 @@
     harmonic: ['Harmonic minor', [0, 2, 3, 5, 7, 8, 11]],
     dorian: ['Dorian', [0, 2, 3, 5, 7, 9, 10]],
     mixolydian: ['Mixolydian', [0, 2, 4, 5, 7, 9, 10]],
+    // Eight roots a fifth apart from the key, each a major triad or dominant
+    // seventh: ascending C G D A…, descending C F B♭ E♭….
+    fifthsUp: ['Circle of fifths ascending', 7],
+    fifthsDown: ['Circle of fifths descending', 5],
   };
   // The chord on each degree of a scale, stacked in thirds from the scale's own
   // notes, then the V7 that leads home. The unit has no diminished seventh or
   // major seventh sharp five, so those degrees fall back to dim and aug.
   const scaleChords = (key, scale, sevenths) => {
     const steps = SCALES[scale][1];
+    if (!Array.isArray(steps)) return Array.from({length: 8}, (_, i) => [(key + i * steps) % 12, sevenths ? 13 : 1]);
     const pads = steps.map((root, i) => {
       const above = n => (steps[(i + n) % 7] - root + 12) % 12;
       const triad = above(2) + ',' + above(4);
@@ -30,6 +35,8 @@
     favorites: [], setlist: [], keepTempo: false, keepMutes: false, sectionGrid: 'bar', chordGrid: 'bar', transitionLengths: ['whole','whole','whole','whole','whole','whole'],
     pads: [[0, 1], [5, 1], [7, 1], [9, 6], [2, 6], [4, 6], [7, 13], [0, 6]],
     padFill: {key: 0, scale: 'major', sevenths: false},
+    // Sixteen bars are kept whatever the length, so shortening a loop loses nothing.
+    sequence: {bars: 8, chords: Array(16).fill(null), sections: Array(16).fill(-1)},
     scenes: [{name:'Full', mask:0}, {name:'Rhythm', mask:240}, {name:'Drums', mask:248}, {name:'Break', mask:255}],
   };
   let prefs = structuredClone(initial);
@@ -46,6 +53,10 @@
       if (Array.isArray(saved.pads) && saved.pads.length === 8 && saved.pads.every(p => Array.isArray(p) && p[0]>=0 && p[0]<12 && p[1]>=0 && p[1]<TYPES.length)) prefs.pads = saved.pads;
       const fill = saved.padFill;
       if (fill && Number.isInteger(fill.key) && fill.key >= 0 && fill.key < 12 && SCALES[fill.scale]) prefs.padFill = {key: fill.key, scale: fill.scale, sevenths: fill.sevenths === true};
+      const seq = saved.sequence;
+      if (seq && [4, 8, 12, 16].includes(seq.bars) && Array.isArray(seq.chords) && seq.chords.length === 16 && Array.isArray(seq.sections) && seq.sections.length === 16
+        && seq.chords.every(c => c === null || (Array.isArray(c) && c[0] >= 0 && c[0] < 12 && c[1] >= 0 && c[1] < TYPES.length))
+        && seq.sections.every(v => Number.isInteger(v) && v >= -1 && v <= 5)) prefs.sequence = {bars: seq.bars, chords: seq.chords, sections: seq.sections};
       if (Array.isArray(saved.scenes) && saved.scenes.length === 4 && saved.scenes.every(s => Number.isInteger(s.mask) && s.mask>=0 && s.mask<=255)) prefs.scenes = saved.scenes;
     }
   } catch (_) {}
@@ -90,6 +101,11 @@
             <div class="chord-heading"><h2>Chord</h2><strong id="ws-current-chord">—</strong><label class="launch-grid">Launch on <select id="ws-chord-grid" aria-label="Chord launch boundary"></select></label><span id="ws-chord-pending"></span><button type="button" id="ws-cancel-chord" hidden>Cancel</button></div>
             <div class="chord-input"><div id="ws-roots" aria-label="Chord root"></div><select id="ws-chord-type" aria-label="Chord type"></select><button type="button" id="ws-chord-apply">Play chord</button></div>
             <div class="pad-heading"><span>Chord pads</span><button type="button" id="ws-store-pad" aria-pressed="false">Store chord</button></div><div id="ws-pad-fill" role="group" aria-label="Fill the pads with the chords of a scale"><select id="ws-fill-key" aria-label="Key"></select><select id="ws-fill-scale" aria-label="Scale"></select><select id="ws-fill-sevenths" aria-label="Triads or sevenths"><option value="">Triads</option><option value="7">Sevenths</option></select><button type="button" id="ws-fill-pads">Fill pads</button><button type="button" id="ws-undo-fill" hidden>Undo fill</button></div><div id="ws-pads"></div>
+          </section>
+          <section class="sequence-panel" aria-label="Chord and section sequence">
+            <div class="sequence-heading"><h2>Sequence</h2><label class="launch-grid">Loop <select id="ws-seq-length" aria-label="Sequence length in bars"><option value="4">4 bars</option><option value="8">8 bars</option><option value="12">12 bars</option><option value="16">16 bars</option></select></label><button type="button" id="ws-seq-play" aria-pressed="false">Play sequence</button><button type="button" id="ws-seq-clear">Clear</button></div>
+            <div id="ws-seq-grid" role="list" aria-label="Sequence bars"></div>
+            <p class="sequence-hint">Drag chords (the pads or the Queue button) and section buttons into the bars. A blank box keeps what was playing. Drag a chord or section between bars to move it (Alt or Option copies it), or out of the grid to remove it.</p>
           </section>
           <section class="mixer-panel" aria-label="Pattern tracks">
             <div class="mixer-heading"><h2>Tracks</h2><div id="ws-scenes" aria-label="Mute scenes"></div><button type="button" id="ws-store-scene" aria-pressed="false">Store mutes</button><button type="button" id="ws-clear-solos">Clear solos</button><label class="mixer-keep" title="Keep the mutes and solos set here when switching patterns"><input type="checkbox" id="ws-keep-mutes"> Keep mutes</label></div>
@@ -148,12 +164,109 @@
     const noteTimes = Array(32).fill(0);
     if (window.QYPanel) window.QYPanel.sound.parser.onNote = part => { noteTimes[part] = performance.now(); };
     const message = text => { get('ws-message').textContent = text; };
+    // ---- sequence ----
+    // Drag sources hand their payload over in a variable: a page drag only
+    // carries strings, and dragover cannot read them.
+    let dragPayload = null, dragDropped = false;
+    function draggable(el, payload) {
+      el.draggable = true;
+      el.addEventListener('dragstart', event => {
+        dragPayload = payload(); dragDropped = false;
+        event.dataTransfer.effectAllowed = 'copyMove';
+        event.dataTransfer.setData('text/plain', el.textContent);
+      });
+      el.addEventListener('dragend', () => {
+        // A bar's chord or section dragged out of the grid is removed.
+        if (dragPayload && dragPayload.kind === 'slot' && !dragDropped) setSlot(dragPayload.part, dragPayload.from, null);
+        dragPayload = null;
+      });
+    }
+    const seq = prefs.sequence;
+    let seqUndo = null;
+    const seqPayload = () => ({chords: seq.chords.slice(0, seq.bars).map(c => c || []), sections: seq.sections.slice(0, seq.bars)});
+    function seqChanged() {
+      save(); renderSequence();
+      if (seqUndo && seqUndo !== 'keep') { seqUndo = null; get('ws-seq-clear').textContent = 'Clear'; }
+      if (state && state.sequence) command({action:'sequence', value:0, sequence:seqPayload()}).catch(() => {});
+    }
+    function setSlot(part, bar, value) {
+      if (part === 'chord') seq.chords[bar] = value; else seq.sections[bar] = value === null ? -1 : value;
+      seqChanged();
+    }
+    function renderSequence() {
+      get('ws-seq-length').value = String(seq.bars);
+      const grid = get('ws-seq-grid');
+      grid.replaceChildren();
+      for (let i = 0; i < seq.bars; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'seq-bar'; cell.dataset.bar = i; cell.setAttribute('role', 'listitem');
+        const label = (seq.chords[i] ? chordName(...seq.chords[i]) : 'same chord') + ', ' + (seq.sections[i] >= 0 ? SECTIONS[seq.sections[i]] : 'same section');
+        cell.setAttribute('aria-label', 'Bar '+(i+1)+': '+label);
+        const num = document.createElement('span'); num.className = 'seq-num'; num.textContent = i + 1; cell.append(num);
+        for (const part of ['chord', 'section']) {
+          const value = part === 'chord' ? seq.chords[i] : (seq.sections[i] >= 0 ? seq.sections[i] : null);
+          const slot = document.createElement('div');
+          slot.className = 'seq-' + part;
+          if (value !== null) {
+            const text = document.createElement('span');
+            text.textContent = part === 'chord' ? chordName(...value) : SECTIONS[value];
+            const clear = document.createElement('button');
+            clear.type = 'button'; clear.className = 'seq-remove'; clear.textContent = '×';
+            clear.setAttribute('aria-label', 'Remove the '+part+' from bar '+(i+1));
+            clear.addEventListener('click', () => setSlot(part, i, null));
+            slot.append(text, clear);
+            draggable(slot, () => ({kind:'slot', part, from:i}));
+          }
+          cell.append(slot);
+        }
+        cell.addEventListener('dragover', event => { if (dragPayload) { event.preventDefault(); event.dataTransfer.dropEffect = event.altKey ? 'copy' : 'move'; cell.classList.add('over'); } });
+        cell.addEventListener('dragleave', event => { if (!cell.contains(event.relatedTarget)) cell.classList.remove('over'); });
+        cell.addEventListener('drop', event => {
+          event.preventDefault(); cell.classList.remove('over');
+          const p = dragPayload; if (!p) return;
+          dragDropped = true;
+          if (p.kind === 'chord') seq.chords[i] = p.chord;
+          else if (p.kind === 'section') seq.sections[i] = p.value;
+          else if (p.kind === 'slot' && p.from !== i) {
+            const list = p.part === 'chord' ? seq.chords : seq.sections;
+            list[i] = list[p.from];
+            if (!event.altKey) list[p.from] = p.part === 'chord' ? null : -1;
+          }
+          seqChanged();
+        });
+        grid.append(cell);
+      }
+      renderSequencePosition();
+    }
+    function renderSequencePosition() {
+      const running = state && state.sequence;
+      get('ws-seq-play').setAttribute('aria-pressed', String(Boolean(running)));
+      get('ws-seq-play').textContent = running ? 'Stop sequence' : 'Play sequence';
+      for (const cell of get('ws-seq-grid').children) cell.classList.toggle('now', Boolean(running && running.bar === +cell.dataset.bar));
+    }
+    get('ws-seq-length').addEventListener('change', () => { seq.bars = +get('ws-seq-length').value; seqChanged(); });
+    get('ws-seq-play').addEventListener('click', () => {
+      const el = get('ws-seq-play');
+      if (state && state.sequence) command({action:'stopSequence'}, el).catch(() => {});
+      else command({action:'sequence', value:1, sequence:seqPayload()}, el).catch(() => {});
+    });
+    get('ws-seq-clear').addEventListener('click', () => {
+      if (seqUndo) {
+        seq.chords = seqUndo.chords; seq.sections = seqUndo.sections; prefs.sequence = seq; seqUndo = null;
+        get('ws-seq-clear').textContent = 'Clear'; seqChanged(); return;
+      }
+      const before = {chords: [...seq.chords], sections: [...seq.sections]};
+      seq.chords = Array(16).fill(null); seq.sections = Array(16).fill(-1);
+      seqUndo = 'keep'; seqChanged(); seqUndo = before;
+      get('ws-seq-clear').textContent = 'Undo clear';
+    });
+
     function command(data, element) {
       pending++;
       if (element) element.disabled = true;
       workspace.setAttribute('aria-busy', 'true');
       message('Applying…');
-      const musicalLaunch=Boolean(data.grid)||data.action==='cancelSection'||data.action==='cancelChord';
+      const musicalLaunch=Boolean(data.grid)||['cancelSection','cancelChord','sequence','stopSequence'].includes(data.action);
       const previous=musicalLaunch?launchQueue:queue;
       const request = previous.catch(() => {}).then(async () => {
         const response = await fetch('/performance', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
@@ -214,7 +327,7 @@
     });
     const sectionButtons = SECTIONS.map((name, i) => {
       const el = button(name, () => command({action:'section', value:i, grid:prefs.sectionGrid}, el).catch(() => {}));
-      el.dataset.section = i; get('ws-sections').append(el); return el;
+      el.dataset.section = i; draggable(el, () => ({kind:'section', value:i})); get('ws-sections').append(el); return el;
     });
     get('ws-play').addEventListener('click', () => command({action:'play'}, get('ws-play')).catch(() => {}));
     get('ws-stop').addEventListener('click', () => command({action:'stop'}, get('ws-stop')).catch(() => {}));
@@ -279,6 +392,7 @@
       rootButtons.forEach((el,i) => el.setAttribute('aria-pressed',String(i===selectedRoot)));
       get('ws-chord-apply').textContent='Queue '+chordName(selectedRoot,selectedType);
     }
+    draggable(get('ws-chord-apply'), () => ({kind:'chord', chord:[selectedRoot, selectedType]}));
     get('ws-chord-apply').addEventListener('click', () => command({action:'chord',root:selectedRoot,chordType:selectedType,grid:prefs.chordGrid},get('ws-chord-apply')).catch(() => {}));
     get('ws-store-pad').addEventListener('click', () => {storePad=!storePad;get('ws-store-pad').setAttribute('aria-pressed',String(storePad));message(storePad?'Choose a pad to store '+chordName(selectedRoot,selectedType)+'.':'');});
     function renderPads() {
@@ -292,7 +406,7 @@
             command({action:'chord',root:chord[0],chordType:chord[1],grid:prefs.chordGrid},el).catch(() => {});
           }
         });
-        el.dataset.pad=i; get('ws-pads').append(el);
+        el.dataset.pad=i; draggable(el, () => ({kind:'chord', chord:[...prefs.pads[i]]})); get('ws-pads').append(el);
       });
     }
     // Fill all eight pads from a key and scale, keeping the pads it replaced
@@ -304,7 +418,7 @@
     fillKey.value=prefs.padFill.key; fillScale.value=prefs.padFill.scale; fillSevenths.value=prefs.padFill.sevenths?'7':'';
     const fillChoice=() => {prefs.padFill={key:+fillKey.value,scale:fillScale.value,sevenths:fillSevenths.value==='7'};save();};
     for (const el of [fillKey,fillScale,fillSevenths]) el.addEventListener('change',fillChoice);
-    get('ws-fill-pads').title='Replace the eight pads with the chords of this key and scale, then its V7';
+    get('ws-fill-pads').title='Replace the eight pads with the chords of this key and scale, then its V7, or with eight chords a fifth apart starting on the key';
     get('ws-fill-pads').addEventListener('click', () => {
       fillChoice();
       padsBeforeFill=structuredClone(prefs.pads);
@@ -318,7 +432,7 @@
       prefs.pads=padsBeforeFill;padsBeforeFill=null;
       save();renderPads();get('ws-undo-fill').hidden=true;message('Pads restored.');
     });
-    renderChordSelection();renderPads();
+    renderChordSelection();renderPads();renderSequence();
 
     function patternRow(pattern, setIndex) {
       const row=document.createElement('div'); row.className='pattern-row'; row.dataset.pattern=pattern.number;
@@ -385,6 +499,7 @@
     }
     function render(next) {
       state=next;
+      renderSequencePosition();
       if (next.patterns) {patterns=next.patterns;renderBrowser();renderSetlist();}
       if (!next.queued) {lastSection=next.section;lastPattern=next;}
       const current=next.queued&&lastPattern?lastPattern:next;

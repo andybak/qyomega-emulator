@@ -38,24 +38,25 @@ type performancePattern struct {
 }
 
 type performanceState struct {
-	PatternMode   bool                    `json:"patternMode"`
-	Playing       bool                    `json:"playing"`
-	Style         int                     `json:"style"`
-	UserStyle     bool                    `json:"userStyle"`
-	Name          string                  `json:"name"`
-	Section       int                     `json:"section"`
-	Queued        bool                    `json:"queued"`
-	Root          int                     `json:"root"`
-	ChordType     int                     `json:"chordType"`
-	Tempo         float64                 `json:"tempo"`
-	Bar           int                     `json:"bar"`
-	Beat          int                     `json:"beat"`
-	BeatsPerBar   int                     `json:"beatsPerBar"`
-	Tracks        []performanceTrack      `json:"tracks"`
-	Patterns      []performancePattern    `json:"patterns,omitempty"`
-	Error         string                  `json:"error,omitempty"`
-	SectionLaunch *performanceLaunchState `json:"sectionLaunch,omitempty"`
-	ChordLaunch   *performanceLaunchState `json:"chordLaunch,omitempty"`
+	PatternMode   bool                      `json:"patternMode"`
+	Playing       bool                      `json:"playing"`
+	Style         int                       `json:"style"`
+	UserStyle     bool                      `json:"userStyle"`
+	Name          string                    `json:"name"`
+	Section       int                       `json:"section"`
+	Queued        bool                      `json:"queued"`
+	Root          int                       `json:"root"`
+	ChordType     int                       `json:"chordType"`
+	Tempo         float64                   `json:"tempo"`
+	Bar           int                       `json:"bar"`
+	Beat          int                       `json:"beat"`
+	BeatsPerBar   int                       `json:"beatsPerBar"`
+	Tracks        []performanceTrack        `json:"tracks"`
+	Patterns      []performancePattern      `json:"patterns,omitempty"`
+	Error         string                    `json:"error,omitempty"`
+	SectionLaunch *performanceLaunchState   `json:"sectionLaunch,omitempty"`
+	ChordLaunch   *performanceLaunchState   `json:"chordLaunch,omitempty"`
+	Sequence      *performanceSequenceState `json:"sequence,omitempty"`
 }
 
 func (s *Server) performanceState(catalog bool) performanceState {
@@ -84,6 +85,7 @@ func (s *Server) performanceState(catalog bool) performanceState {
 	beatTicks := int(b.Read16(sequencerBeatTicks))
 	st.SectionLaunch = launchState(s.sectionLaunch, b.Read32(sequencerClock), uint16(beatTicks))
 	st.ChordLaunch = launchState(s.chordLaunch, b.Read32(sequencerClock), uint16(beatTicks))
+	st.Sequence = s.sequenceState()
 	if barTicks > 0 && beatTicks > 0 {
 		st.Bar = int(b.Read16(sequencerMeasure)) + 1
 		st.Beat = int(b.Read16(0x408E12))/beatTicks + 1
@@ -110,16 +112,17 @@ func (s *Server) performanceState(catalog bool) performanceState {
 }
 
 type performanceCommand struct {
-	Action    string `json:"action"`
-	Value     int    `json:"value"`
-	Track     int    `json:"track"`
-	Root      int    `json:"root"`
-	ChordType int    `json:"chordType"`
-	Grid      string `json:"grid,omitempty"`
-	OneBar    bool   `json:"oneBar,omitempty"`    // a transition: play this section, then move on
-	Length    string `json:"length,omitempty"`    // how long a transition plays its first section: a grid name, or "whole" for the section's own length; a bar if empty
-	KeepMutes bool   `json:"keepMutes,omitempty"` // carry the workspace's mute overlay to the new pattern
-	KeepTempo bool   `json:"keepTempo,omitempty"` // carry the current tempo to the new pattern
+	Action    string        `json:"action"`
+	Value     int           `json:"value"`
+	Track     int           `json:"track"`
+	Root      int           `json:"root"`
+	ChordType int           `json:"chordType"`
+	Grid      string        `json:"grid,omitempty"`
+	OneBar    bool          `json:"oneBar,omitempty"`    // a transition: play this section, then move on
+	Length    string        `json:"length,omitempty"`    // how long a transition plays its first section: a grid name, or "whole" for the section's own length; a bar if empty
+	KeepMutes bool          `json:"keepMutes,omitempty"` // carry the workspace's mute overlay to the new pattern
+	KeepTempo bool          `json:"keepTempo,omitempty"` // carry the current tempo to the new pattern
+	Sequence  *sequenceSpec `json:"sequence,omitempty"`  // for "sequence": the loop to play
 }
 
 func (c performanceCommand) validate() error {
@@ -135,9 +138,17 @@ func (c performanceCommand) validate() error {
 	if c.Grid != "" && ((c.Action != "section" && c.Action != "chord") || launchGridTicks(c.Grid, 1920) == 0) {
 		return fmt.Errorf("invalid launch grid")
 	}
+	if (c.Sequence != nil) != (c.Action == "sequence") {
+		return fmt.Errorf("a sequence goes with the sequence action")
+	}
 	valid := false
 	switch c.Action {
-	case "enter", "play", "stop", "cancelSection", "cancelChord":
+	case "sequence":
+		if err := c.Sequence.validate(); err != nil {
+			return err
+		}
+		valid = c.Value == 0 || c.Value == 1
+	case "enter", "play", "stop", "cancelSection", "cancelChord", "stopSequence":
 		valid = true
 	case "pattern":
 		valid = c.Value >= 1 && c.Value <= 128
@@ -180,7 +191,7 @@ func (s *Server) handlePerformance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var command performanceCommand
-	decoder := json.NewDecoder(io.LimitReader(r.Body, 1024))
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&command); err != nil {
 		http.Error(w, "invalid performance command", 400)
@@ -192,7 +203,7 @@ func (s *Server) handlePerformance(w http.ResponseWriter, r *http.Request) {
 	}
 	// Admission to the musical launch queue must not wait behind a slider's
 	// emulated Enter key. These requests do not use the panel editor.
-	if command.Grid != "" || command.Action == "cancelSection" || command.Action == "cancelChord" {
+	if command.Grid != "" || command.Action == "cancelSection" || command.Action == "cancelChord" || command.Action == "sequence" || command.Action == "stopSequence" {
 		s.mu.Lock()
 		ready := s.m.Bus.Read8(0x403CCE) == 1
 		var err error
@@ -204,6 +215,10 @@ func (s *Server) handlePerformance(w http.ResponseWriter, r *http.Request) {
 				s.sectionLaunch = nil
 			case "cancelChord":
 				s.chordLaunch = nil
+			case "sequence":
+				err = s.startPerformanceSequenceLocked(command)
+			case "stopSequence":
+				s.sequence = nil
 			default:
 				err = s.queuePerformanceLaunchLocked(command)
 			}
@@ -385,6 +400,15 @@ func (s *Server) refreshPerformanceMutes() {
 }
 
 func (s *Server) applyPerformance(ctx context.Context, c performanceCommand) error {
+	if c.Action == "sequence" {
+		return s.queuePerformanceSequence(ctx, c)
+	}
+	if c.Action == "stopSequence" {
+		s.mu.Lock()
+		s.sequence = nil
+		s.mu.Unlock()
+		return nil
+	}
 	if (c.Action == "section" || c.Action == "chord") && c.Grid != "" {
 		return s.queuePerformanceLaunch(ctx, c)
 	}

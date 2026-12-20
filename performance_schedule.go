@@ -220,6 +220,9 @@ func (s *Server) runPerformanceSlice() error {
 			return err
 		}
 	}
+	if s.sequence != nil {
+		s.scheduleSequence()
+	}
 	if s.sectionLaunch != nil || s.chordLaunch != nil {
 		if b.Read8(0x403CCE) != 1 || b.Read8(sequencerPlaying) == 0 || s.sysexBusy.Load() {
 			s.sectionLaunch, s.chordLaunch = nil, nil

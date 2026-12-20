@@ -100,7 +100,7 @@ func TestPerformanceWorkflow(t *testing.T) {
 
 func TestPerformanceRejectsInvalidCommands(t *testing.T) {
 	s := NewServer(newTestMachine(t))
-	for _, body := range []string{`{"action":"pattern","value":129}`, `{"action":"section","value":7}`, `{"action":"mute","track":8,"value":1}`, `{"action":"chord","root":12}`, `{"action":"volume","value":128}`, `{"action":"tempo","value":0}`, `{"action":"poke"}`, `{"action":"section","value":1,"grid":"bar","length":"two"}`, `{"action":"section","value":1,"grid":"bar","oneBar":true,"length":"three"}`, `{"action":"section","value":1,"grid":"whole"}`, `{"action":"section","value":1,"grid":"bar","length":"whole"}`} {
+	for _, body := range []string{`{"action":"pattern","value":129}`, `{"action":"section","value":7}`, `{"action":"mute","track":8,"value":1}`, `{"action":"chord","root":12}`, `{"action":"volume","value":128}`, `{"action":"tempo","value":0}`, `{"action":"poke"}`, `{"action":"section","value":1,"grid":"bar","length":"two"}`, `{"action":"section","value":1,"grid":"bar","oneBar":true,"length":"three"}`, `{"action":"section","value":1,"grid":"whole"}`, `{"action":"section","value":1,"grid":"bar","length":"whole"}`, `{"action":"sequence","value":1}`, `{"action":"play","sequence":{"chords":[[],[],[],[]],"sections":[-1,-1,-1,-1]}}`, `{"action":"sequence","value":2,"sequence":{"chords":[[],[],[],[]],"sections":[-1,-1,-1,-1]}}`, `{"action":"sequence","value":1,"sequence":{"chords":[[],[],[]],"sections":[-1,-1,-1]}}`} {
 		out := httptest.NewRecorder()
 		s.handlePerformance(out, httptest.NewRequest("POST", "/performance", bytes.NewBufferString(body)))
 		if out.Code != 400 {

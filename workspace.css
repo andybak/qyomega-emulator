@@ -57,7 +57,7 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
 #workspace #ws-add-current { font-size: 11px; padding: 5px; }
 #ws-setlist { color: var(--muted); font-size: 12px; max-height: 240px; overflow-y: auto; }
 .performance-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.section-panel, .mixer-panel, .harmony-panel { background: var(--panel); border: 1px solid var(--key); border-radius: 8px; padding: 16px; }
+.section-panel, .mixer-panel, .harmony-panel, .sequence-panel { background: var(--panel); border: 1px solid var(--key); border-radius: 8px; padding: 16px; }
 .section-heading, .mixer-heading, .chord-heading, .pad-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
 .section-heading, .chord-heading { flex-wrap: wrap; }
 #ws-transition { color: var(--muted); font-size: 12px; }
@@ -101,6 +101,23 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
 #workspace #ws-chord-apply { font-size: 12px; }
 .pad-heading { margin-top: 14px; color: var(--muted); font-size: 12px; }
 #workspace #ws-store-pad { padding: 5px 8px; font-size: 11px; }
+.sequence-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+#workspace #ws-seq-play, #workspace #ws-seq-clear { padding: 5px 10px; font-size: 12px; min-height: 30px; }
+#workspace #ws-pads button, #workspace #ws-sections button, #workspace #ws-chord-apply { cursor: grab; }
+#ws-seq-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+.seq-bar { position: relative; display: grid; grid-template-rows: 34px 24px; gap: 3px; padding: 16px 5px 5px; border: 1px solid var(--key); border-radius: 6px; background: var(--bg); min-width: 0; }
+.seq-bar:nth-child(4n+1) { border-left: 3px solid var(--key); }
+.seq-bar.over { border-color: var(--accent); }
+.seq-bar.now { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.seq-num { position: absolute; top: 2px; left: 6px; font-size: 10px; color: var(--muted); }
+.seq-bar.now .seq-num { color: var(--accent); }
+.seq-chord, .seq-section { display: flex; align-items: center; justify-content: space-between; gap: 2px; border-radius: 4px; padding: 0 2px 0 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.seq-chord:not(:empty) { background: var(--key); font-size: 15px; font-weight: 600; cursor: grab; }
+.seq-section:not(:empty) { background: color-mix(in srgb, var(--accent) 25%, var(--key)); font-size: 11px; cursor: grab; }
+.seq-chord span, .seq-section span { overflow: hidden; text-overflow: ellipsis; }
+#workspace .seq-remove { padding: 0 4px; min-height: 0; font-size: 13px; line-height: 1; background: none; border: none; color: var(--muted); }
+#workspace .seq-remove:hover { color: var(--fg); }
+.sequence-hint { margin: 10px 0 0; color: var(--muted); font-size: 11px; }
 #ws-pad-fill { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #workspace #ws-pad-fill select, #workspace #ws-pad-fill button { padding: 5px 8px; font-size: 12px; min-height: 30px; }
 #ws-pads { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
@@ -117,7 +134,7 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
 @media (min-width: 1151px) {
   .view-header { padding-block: 10px; }
   .performance-top { padding-block: 12px; }
-  .section-panel, .mixer-panel, .harmony-panel { padding: 12px; }
+  .section-panel, .mixer-panel, .harmony-panel, .sequence-panel { padding: 12px; }
   #workspace #ws-sections button { min-height: 44px; }
   .track-strip { padding-block: 8px; }
   .track-strip h3 { margin-bottom: 6px; }
@@ -158,10 +175,11 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
   #ws-name { font-size: 18px; }
   #ws-number { font-size: 32px; }
   .master-audio { flex: 0 1 auto; margin-left: auto; flex-wrap: wrap; gap: 10px; }
-  .section-panel, .mixer-panel, .harmony-panel { padding: 12px; }
+  .section-panel, .mixer-panel, .harmony-panel, .sequence-panel { padding: 12px; }
   #ws-sections, #ws-one-bar, #ws-transition-lengths { grid-template-columns: repeat(6,1fr); }
   #ws-transition { font-size: 10px; }
   #ws-pads { grid-template-columns: repeat(4,1fr); }
+  #ws-seq-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
   #ws-roots { grid-template-columns: repeat(6,1fr); flex-basis: 100%; }
   #workspace #vol { width: 70px; }
 }

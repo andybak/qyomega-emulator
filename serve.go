@@ -54,6 +54,7 @@ type Server struct {
 	sectionLaunch   *performanceLaunch
 	chordLaunch     *performanceLaunch
 	patternCarry    *patternCarry
+	sequence        *performanceSequence
 	msOverlay       msOverlay
 	// progress of the transfer in progress, for the page
 	sysexDone, sysexTotal atomic.Int64
