@@ -117,7 +117,7 @@ type performanceCommand struct {
 	ChordType int    `json:"chordType"`
 	Grid      string `json:"grid,omitempty"`
 	OneBar    bool   `json:"oneBar,omitempty"`    // a transition: play this section, then move on
-	Length    string `json:"length,omitempty"`    // how long a transition plays its first section, as a grid name; a bar if empty
+	Length    string `json:"length,omitempty"`    // how long a transition plays its first section: a grid name, or "whole" for the section's own length; a bar if empty
 	KeepMutes bool   `json:"keepMutes,omitempty"` // carry the workspace's mute overlay to the new pattern
 	KeepTempo bool   `json:"keepTempo,omitempty"` // carry the current tempo to the new pattern
 }
@@ -126,7 +126,7 @@ func (c performanceCommand) validate() error {
 	if c.OneBar && (c.Action != "section" || c.Grid == "") {
 		return fmt.Errorf("one-bar actions require a section and launch grid")
 	}
-	if c.Length != "" && (!c.OneBar || launchGridTicks(c.Length, 1920) == 0) {
+	if c.Length != "" && (!c.OneBar || (c.Length != "whole" && launchGridTicks(c.Length, 1920) == 0)) {
 		return fmt.Errorf("invalid transition length")
 	}
 	if (c.KeepMutes || c.KeepTempo) && c.Action != "pattern" {

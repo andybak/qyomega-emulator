@@ -6,7 +6,7 @@
   const TYPES = ['maj7', 'maj', '6', 'm7(11)', 'maj7(9)', 'add9', 'm', 'm6', 'm7', 'm7♭5', 'mMaj7', 'm7(9)', 'madd9', '7', '7♯5', '7♭9', '7(9)', '7♯9', '7♯11', '7♭13', '7(13)', '7sus4', 'sus4', 'dim', 'aug', '6(9)', '7♭5'];
   const TRACKS = ['Drums 1', 'Drums 2', 'Percussion', 'Bass', 'Chord 1', 'Chord 2', 'Chord 3', 'Chord 4'];
   const initial = {
-    favorites: [], setlist: [], keepTempo: false, keepMutes: false, sectionGrid: 'bar', chordGrid: 'bar', transitionLengths: ['two','two','two','two','two','two'],
+    favorites: [], setlist: [], keepTempo: false, keepMutes: false, sectionGrid: 'bar', chordGrid: 'bar', transitionLengths: ['whole','whole','whole','whole','whole','whole'],
     pads: [[0, 1], [5, 1], [7, 1], [9, 6], [2, 6], [4, 6], [7, 13], [0, 6]],
     scenes: [{name:'Full', mask:0}, {name:'Rhythm', mask:240}, {name:'Drums', mask:248}, {name:'Break', mask:255}],
   };
@@ -19,7 +19,8 @@
       prefs.keepMutes = saved.keepMutes === true;
       const gridValue = g => ['quarter','half','bar','two','four'].includes(g);
       for (const key of ['sectionGrid','chordGrid']) if (gridValue(saved[key])) prefs[key] = saved[key];
-      if (Array.isArray(saved.transitionLengths) && saved.transitionLengths.length === 6 && saved.transitionLengths.every(gridValue)) prefs.transitionLengths = saved.transitionLengths;
+      // Six 2-bar lengths are the old untouched default, which became whole sections.
+      if (Array.isArray(saved.transitionLengths) && saved.transitionLengths.length === 6 && saved.transitionLengths.every(g => g === 'whole' || gridValue(g)) && !saved.transitionLengths.every(g => g === 'two')) prefs.transitionLengths = saved.transitionLengths;
       if (Array.isArray(saved.pads) && saved.pads.length === 8 && saved.pads.every(p => Array.isArray(p) && p[0]>=0 && p[0]<12 && p[1]>=0 && p[1]<TYPES.length)) prefs.pads = saved.pads;
       if (Array.isArray(saved.scenes) && saved.scenes.length === 4 && saved.scenes.every(s => Number.isInteger(s.mask) && s.mask>=0 && s.mask<=255)) prefs.scenes = saved.scenes;
     }
@@ -171,7 +172,8 @@
     ONE_BAR.forEach((name,i)=>{
       const select=document.createElement('select');
       select.setAttribute('aria-label',name+': how long '+SECTIONS[i]+' plays');
-      select.title='How long '+SECTIONS[i]+' plays before '+(i===5?'stopping':'moving on to '+SECTIONS[[1,2,1,2,1][i]]);
+      select.title='How long '+SECTIONS[i]+' plays (Whole: once through) before '+(i===5?'stopping':'moving on to '+SECTIONS[[1,2,1,2,1][i]]);
+      select.add(new Option('Whole','whole'));
       for (const [value,label] of grids) select.add(new Option(label,value));
       select.value=prefs.transitionLengths[i];
       select.addEventListener('change',()=>{prefs.transitionLengths[i]=select.value;save();retime('section',{length:select.value},q=>q.oneBar&&q.source===i);});

@@ -105,7 +105,7 @@ func (s *Server) queuePerformanceLaunchLocked(command performanceCommand) error 
 }
 
 // The second step follows the transition's length (a bar unless it says
-// otherwise) after the accepted launch, independent of the launch grid. It
+// otherwise; "whole" plays the section once through) after the accepted launch, independent of the launch grid. It
 // shares the section slot so a new section choice replaces it.
 func (s *Server) scheduleSectionFollowUp(transition performanceCommand, started uint32) {
 	b := s.m.Bus
@@ -117,7 +117,13 @@ func (s *Server) scheduleSectionFollowUp(transition performanceCommand, started 
 	}
 	barTicks := uint32(b.Read16(sequencerBarTicks))
 	length := barTicks
-	if transition.Length != "" {
+	switch transition.Length {
+	case "":
+	case "whole":
+		// The section loader has already stored the new section's last bar
+		// number, so the length is known as soon as the transition is applied.
+		length = (uint32(b.Read8(sectionLastBar)) + 1) * barTicks
+	default:
 		length = launchGridTicks(transition.Length, barTicks)
 	}
 	s.sectionLaunch = &performanceLaunch{Command: command, Due: started + length, Style: b.Read8(patternWorkspace + 10), BarTicks: barTicks, FollowUp: true, Source: source}
@@ -195,6 +201,9 @@ func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
 	b.Write8(0x4084B8, b.Read8(0x4084B8)|0x14)
 	return nil
 }
+
+// The loaded section's last bar number (a 4-bar section holds 3).
+const sectionLastBar = patternWorkspace + 0x13
 
 // Service boundaries normally come every tick or two.
 const launchLookahead = 3

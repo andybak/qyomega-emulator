@@ -9,7 +9,7 @@ import (
 
 func TestPerformanceOneBarActions(t *testing.T) {
 	// An empty length is the original one bar.
-	for _, c := range []struct{ grid, length string }{{"quarter", ""}, {"four", ""}, {"bar", ""}, {"quarter", "half"}, {"bar", "two"}} {
+	for _, c := range []struct{ grid, length string }{{"quarter", ""}, {"four", ""}, {"bar", ""}, {"quarter", "half"}, {"bar", "two"}, {"bar", "whole"}} {
 		for source, target := range []int{1, 2, 1, 2, 1, -1} {
 			t.Run(fmt.Sprintf("%s/%s/%d", c.grid, c.length, source), func(t *testing.T) {
 				s := NewServer(performancePlayingMachine(t))
@@ -19,7 +19,9 @@ func TestPerformanceOneBarActions(t *testing.T) {
 				}
 				start := s.sectionLaunch.Due
 				bar := s.sectionLaunch.BarTicks
-				if c.length != "" {
+				if c.length == "whole" {
+					bar *= uint32([]int{4, 4, 4, 1, 1, 5}[source]) // UK Tekno's own section lengths
+				} else if c.length != "" {
 					bar = launchGridTicks(c.length, bar) // the transition's length, in ticks
 				}
 				for i := 0; i < 6000 && s.sectionLaunch != nil; i++ {
