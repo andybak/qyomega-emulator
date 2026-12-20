@@ -208,3 +208,33 @@ func TestPerformanceLaunchCancelledByStopAndPatternChange(t *testing.T) {
 		})
 	}
 }
+
+// A launch lands a few ticks before the bar line. The new section must still
+// count that bar line as its first bar, not its second.
+func TestPerformanceLaunchStartsAtFirstBar(t *testing.T) {
+	for _, section := range []int{2, 3} { // Main B (4 bars), Fill AB (1 bar)
+		s := NewServer(performancePlayingMachine(t))
+		b := s.m.Bus
+		if err := s.queuePerformanceLaunch(context.Background(), performanceCommand{Action: "section", Value: section, Grid: "bar"}); err != nil {
+			t.Fatal(err)
+		}
+		due, bar := s.sectionLaunch.Due, s.sectionLaunch.BarTicks
+		for _, check := range []struct {
+			at      uint32
+			measure uint16
+		}{{due + bar/2, 0}, {due + bar + bar/2, 1}} {
+			for i := 0; i < 20000 && b.Read32(sequencerClock) < check.at; i++ {
+				if err := s.runPerformanceSlice(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := check.measure
+			if section == 3 {
+				want = 0 // a one-bar fill repeats its only bar
+			}
+			if int(b.Read8(patternWorkspace+11)) != section || b.Read16(sequencerMeasure) != want {
+				t.Fatalf("section %d at tick %d after the launch: section %d measure %d, want measure %d", section, b.Read32(sequencerClock)-due, b.Read8(patternWorkspace+11), b.Read16(sequencerMeasure), want)
+			}
+		}
+	}
+}

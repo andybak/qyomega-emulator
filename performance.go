@@ -85,7 +85,7 @@ func (s *Server) performanceState(catalog bool) performanceState {
 	st.SectionLaunch = launchState(s.sectionLaunch, b.Read32(sequencerClock), uint16(beatTicks))
 	st.ChordLaunch = launchState(s.chordLaunch, b.Read32(sequencerClock), uint16(beatTicks))
 	if barTicks > 0 && beatTicks > 0 {
-		st.Bar = int(b.Read16(0x408E0C)) + 1
+		st.Bar = int(b.Read16(sequencerMeasure)) + 1
 		st.Beat = int(b.Read16(0x408E12))/beatTicks + 1
 		st.BeatsPerBar = barTicks / beatTicks
 	}

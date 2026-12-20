@@ -202,6 +202,9 @@ func (s *Server) applyPerformanceLaunch(command performanceCommand) error {
 	return nil
 }
 
+// The playing section's bar, counted from 0; it drives the bar shown.
+const sequencerMeasure = 0x408E0C
+
 // The loaded section's last bar number (a 4-bar section holds 3).
 const sectionLastBar = patternWorkspace + 0x13
 
@@ -265,8 +268,16 @@ func (s *Server) runPerformanceSlice() error {
 				}
 				if int32(now-job.Due) >= 0 {
 					*slot = nil
+					early := b.Read32(sequencerClock) < job.Due
 					if err := s.applyPerformanceLaunch(job.Command); err != nil {
 						return err
+					}
+					if early && job.Command.Action == "section" {
+						// The loader starts the section at measure 0, and the
+						// bar line just ahead would count that as its first
+						// bar. Start one before it, so the bar line brings it to
+						// 0. The phrases keep their own place and sound the same.
+						b.Write16(sequencerMeasure, 0xFFFF)
 					}
 					if job.Command.OneBar {
 						s.scheduleSectionFollowUp(job.Command, job.Due)
