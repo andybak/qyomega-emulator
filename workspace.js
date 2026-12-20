@@ -4,10 +4,32 @@
   const ONE_BAR = ['Intro → A', 'A → B', 'B → A', 'Fill → B', 'Fill → A', 'End → Stop'];
   const ROOTS = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
   const TYPES = ['maj7', 'maj', '6', 'm7(11)', 'maj7(9)', 'add9', 'm', 'm6', 'm7', 'm7♭5', 'mMaj7', 'm7(9)', 'madd9', '7', '7♯5', '7♭9', '7(9)', '7♯9', '7♯11', '7♭13', '7(13)', '7sus4', 'sus4', 'dim', 'aug', '6(9)', '7♭5'];
+  // Scales for filling the chord pads, as semitones above the key.
+  const SCALES = {
+    major: ['Major', [0, 2, 4, 5, 7, 9, 11]],
+    minor: ['Natural minor', [0, 2, 3, 5, 7, 8, 10]],
+    harmonic: ['Harmonic minor', [0, 2, 3, 5, 7, 8, 11]],
+    dorian: ['Dorian', [0, 2, 3, 5, 7, 9, 10]],
+    mixolydian: ['Mixolydian', [0, 2, 4, 5, 7, 9, 10]],
+  };
+  // The chord on each degree of a scale, stacked in thirds from the scale's own
+  // notes, then the V7 that leads home. The unit has no diminished seventh or
+  // major seventh sharp five, so those degrees fall back to dim and aug.
+  const scaleChords = (key, scale, sevenths) => {
+    const steps = SCALES[scale][1];
+    const pads = steps.map((root, i) => {
+      const above = n => (steps[(i + n) % 7] - root + 12) % 12;
+      const triad = above(2) + ',' + above(4);
+      if (!sevenths) return [(key + root) % 12, {'4,7': 1, '3,7': 6, '3,6': 23, '4,8': 24}[triad]];
+      return [(key + root) % 12, {'4,7,11': 0, '4,7,10': 13, '3,7,10': 8, '3,7,11': 10, '3,6,10': 9, '3,6,9': 23, '4,8,11': 24}[triad + ',' + above(6)]];
+    });
+    return [...pads, [(key + 7) % 12, 13]];
+  };
   const TRACKS = ['Drums 1', 'Drums 2', 'Percussion', 'Bass', 'Chord 1', 'Chord 2', 'Chord 3', 'Chord 4'];
   const initial = {
     favorites: [], setlist: [], keepTempo: false, keepMutes: false, sectionGrid: 'bar', chordGrid: 'bar', transitionLengths: ['whole','whole','whole','whole','whole','whole'],
     pads: [[0, 1], [5, 1], [7, 1], [9, 6], [2, 6], [4, 6], [7, 13], [0, 6]],
+    padFill: {key: 0, scale: 'major', sevenths: false},
     scenes: [{name:'Full', mask:0}, {name:'Rhythm', mask:240}, {name:'Drums', mask:248}, {name:'Break', mask:255}],
   };
   let prefs = structuredClone(initial);
@@ -22,6 +44,8 @@
       // Six 2-bar lengths are the old untouched default, which became whole sections.
       if (Array.isArray(saved.transitionLengths) && saved.transitionLengths.length === 6 && saved.transitionLengths.every(g => g === 'whole' || gridValue(g)) && !saved.transitionLengths.every(g => g === 'two')) prefs.transitionLengths = saved.transitionLengths;
       if (Array.isArray(saved.pads) && saved.pads.length === 8 && saved.pads.every(p => Array.isArray(p) && p[0]>=0 && p[0]<12 && p[1]>=0 && p[1]<TYPES.length)) prefs.pads = saved.pads;
+      const fill = saved.padFill;
+      if (fill && Number.isInteger(fill.key) && fill.key >= 0 && fill.key < 12 && SCALES[fill.scale]) prefs.padFill = {key: fill.key, scale: fill.scale, sevenths: fill.sevenths === true};
       if (Array.isArray(saved.scenes) && saved.scenes.length === 4 && saved.scenes.every(s => Number.isInteger(s.mask) && s.mask>=0 && s.mask<=255)) prefs.scenes = saved.scenes;
     }
   } catch (_) {}
@@ -65,7 +89,7 @@
           <section class="harmony-panel" aria-label="Chords">
             <div class="chord-heading"><h2>Chord</h2><strong id="ws-current-chord">—</strong><label class="launch-grid">Launch on <select id="ws-chord-grid" aria-label="Chord launch boundary"></select></label><span id="ws-chord-pending"></span><button type="button" id="ws-cancel-chord" hidden>Cancel</button></div>
             <div class="chord-input"><div id="ws-roots" aria-label="Chord root"></div><select id="ws-chord-type" aria-label="Chord type"></select><button type="button" id="ws-chord-apply">Play chord</button></div>
-            <div class="pad-heading"><span>Chord pads</span><button type="button" id="ws-store-pad" aria-pressed="false">Store chord</button></div><div id="ws-pads"></div>
+            <div class="pad-heading"><span>Chord pads</span><button type="button" id="ws-store-pad" aria-pressed="false">Store chord</button></div><div id="ws-pad-fill" role="group" aria-label="Fill the pads with the chords of a scale"><select id="ws-fill-key" aria-label="Key"></select><select id="ws-fill-scale" aria-label="Scale"></select><select id="ws-fill-sevenths" aria-label="Triads or sevenths"><option value="">Triads</option><option value="7">Sevenths</option></select><button type="button" id="ws-fill-pads">Fill pads</button><button type="button" id="ws-undo-fill" hidden>Undo fill</button></div><div id="ws-pads"></div>
           </section>
           <section class="mixer-panel" aria-label="Pattern tracks">
             <div class="mixer-heading"><h2>Tracks</h2><div id="ws-scenes" aria-label="Mute scenes"></div><button type="button" id="ws-store-scene" aria-pressed="false">Store mutes</button><button type="button" id="ws-clear-solos">Clear solos</button><label class="mixer-keep" title="Keep the mutes and solos set here when switching patterns"><input type="checkbox" id="ws-keep-mutes"> Keep mutes</label></div>
@@ -262,7 +286,7 @@
       prefs.pads.forEach((chord,i) => {
         const el=button(chordName(...chord), () => {
           if (storePad) {
-            prefs.pads[i]=[selectedRoot,selectedType];storePad=false;get('ws-store-pad').setAttribute('aria-pressed','false');save();renderPads();message('');
+            prefs.pads[i]=[selectedRoot,selectedType];storePad=false;padsBeforeFill=null;get('ws-undo-fill').hidden=true;get('ws-store-pad').setAttribute('aria-pressed','false');save();renderPads();message('');
           } else {
             selectedRoot=chord[0];selectedType=chord[1];get('ws-chord-type').value=selectedType;renderChordSelection();
             command({action:'chord',root:chord[0],chordType:chord[1],grid:prefs.chordGrid},el).catch(() => {});
@@ -271,6 +295,29 @@
         el.dataset.pad=i; get('ws-pads').append(el);
       });
     }
+    // Fill all eight pads from a key and scale, keeping the pads it replaced
+    // for one undo.
+    let padsBeforeFill = null;
+    const fillKey=get('ws-fill-key'), fillScale=get('ws-fill-scale'), fillSevenths=get('ws-fill-sevenths');
+    ROOTS.forEach((name,i) => fillKey.add(new Option(name,i)));
+    for (const [value,[label]] of Object.entries(SCALES)) fillScale.add(new Option(label,value));
+    fillKey.value=prefs.padFill.key; fillScale.value=prefs.padFill.scale; fillSevenths.value=prefs.padFill.sevenths?'7':'';
+    const fillChoice=() => {prefs.padFill={key:+fillKey.value,scale:fillScale.value,sevenths:fillSevenths.value==='7'};save();};
+    for (const el of [fillKey,fillScale,fillSevenths]) el.addEventListener('change',fillChoice);
+    get('ws-fill-pads').title='Replace the eight pads with the chords of this key and scale, then its V7';
+    get('ws-fill-pads').addEventListener('click', () => {
+      fillChoice();
+      padsBeforeFill=structuredClone(prefs.pads);
+      prefs.pads=scaleChords(prefs.padFill.key,prefs.padFill.scale,prefs.padFill.sevenths);
+      storePad=false;get('ws-store-pad').setAttribute('aria-pressed','false');
+      save();renderPads();get('ws-undo-fill').hidden=false;
+      message('Pads filled with '+ROOTS[prefs.padFill.key]+' '+SCALES[prefs.padFill.scale][0].toLowerCase()+'.');
+    });
+    get('ws-undo-fill').addEventListener('click', () => {
+      if (!padsBeforeFill) return;
+      prefs.pads=padsBeforeFill;padsBeforeFill=null;
+      save();renderPads();get('ws-undo-fill').hidden=true;message('Pads restored.');
+    });
     renderChordSelection();renderPads();
 
     function patternRow(pattern, setIndex) {

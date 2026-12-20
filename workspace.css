@@ -101,6 +101,8 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
 #workspace #ws-chord-apply { font-size: 12px; }
 .pad-heading { margin-top: 14px; color: var(--muted); font-size: 12px; }
 #workspace #ws-store-pad { padding: 5px 8px; font-size: 11px; }
+#ws-pad-fill { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+#workspace #ws-pad-fill select, #workspace #ws-pad-fill button { padding: 5px 8px; font-size: 12px; min-height: 30px; }
 #ws-pads { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
 #workspace #ws-pads button { min-height: 48px; font-size: 17px; }
 #ws-reference, #ws-settings { margin-top: 18px; border-top: 1px solid var(--key); padding-top: 14px; }
@@ -127,7 +129,9 @@ html[data-view=workspace] body { font-family: 'Instrument Sans', system-ui, sans
   .chord-input { grid-column: 1 / -1; }
   #ws-current-chord { font-size: 22px; }
   #ws-chord-pending { margin-left: 0; }
-  .pad-heading { margin: 0; gap: 4px; flex-wrap: wrap; }
+  .pad-heading { margin: 0; gap: 4px; flex-wrap: wrap; grid-row: span 2; align-self: start; }
+  #ws-pad-fill { grid-column: 2; margin: 0; }
+  #ws-pads { grid-column: 2; }
   #workspace #ws-pads button { min-height: 42px; }
 }
 @media (max-width: 1150px) {
