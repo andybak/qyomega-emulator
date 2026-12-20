@@ -1005,9 +1005,13 @@
     if (!n || e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
     e.preventDefault(); send(n, true);
   });
+  // Release a key the page pressed wherever focus is now, so it cannot stay held
+  // when focus moved to a text box or a form control while it was down.
   addEventListener('keyup', e => {
     const n = CODEMAP[e.code];
-    if (n && !typing(e)) { e.preventDefault(); send(n, false); }
+    if (!n || !held.has(n)) return;
+    if (!typing(e) && !e.target.closest('button,select,summary')) e.preventDefault();
+    send(n, false);
   });
   addEventListener('blur', () => { for (const n of [...held]) send(n, false); });
 </script>

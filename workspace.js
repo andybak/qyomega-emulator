@@ -109,8 +109,10 @@
     const query = new URLSearchParams(location.search);
     selectView(query.get('view')==='classic'||query.has('ad') ? 'classic' : 'workspace');
     // Form controls keep their normal keyboard behavior, including Enter and Space.
+    // Only key presses are kept from the panel: a key-up still reaches it, so a
+    // panel key pressed elsewhere is released even if focus moved to a control.
     for (const container of [header, workspace]) {
-      for (const name of ['keydown', 'keyup']) container.addEventListener(name, event => {
+      container.addEventListener('keydown', event => {
         if (!event.target.closest('#ws-panel') && event.target.closest('button,input,select,textarea,summary')) event.stopPropagation();
       });
     }
