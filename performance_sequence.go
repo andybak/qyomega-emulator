@@ -43,11 +43,37 @@ func (q *sequenceSpec) chordAt(bar int) (chord []int, ok bool) {
 	return nil, false
 }
 
+// The section in effect at a bar, the same way; -1 when the loop has none.
+func (q *sequenceSpec) sectionAt(bar int) int {
+	n := len(q.Sections)
+	for i := 0; i < n; i++ {
+		if v := q.Sections[((bar-i)%n+n)%n]; v >= 0 {
+			return v
+		}
+	}
+	return -1
+}
+
+// The sequence keeps no clock of its own. The sequencer clock starts again at
+// 0 when a pattern change loads, so a grid worked out from a starting tick
+// goes stale. Instead it counts the bar lines as they pass, and like a player
+// queues each bar's changes during the bar before, with the same launch call a
+// button uses.
 type performanceSequence struct {
-	Spec     sequenceSpec
-	Start    uint32 // the sequencer tick of the first bar
-	BarTicks uint32
-	Next     int // the next bar to hand to the launch slots, counted from Start
+	Spec   sequenceSpec
+	Style  byte   // the pattern at the last queued bar
+	Bar    int    // bar lines counted since the start; -1 before the first bar
+	Queued int    // the last bar whose changes were queued
+	Pos    uint32 // the position in the bar at the last look
+}
+
+// The position in the bar. The play routine leaves the clock at -1 until its
+// first tick, which is the start of a bar.
+func barPosition(clock, barTicks uint32) uint32 {
+	if int32(clock) < 0 {
+		return 0
+	}
+	return clock % barTicks
 }
 
 type performanceSequenceState struct {
@@ -61,8 +87,8 @@ func (s *Server) sequenceState() *performanceSequenceState {
 		return nil
 	}
 	st := &performanceSequenceState{Bar: -1, Bars: len(q.Spec.Chords)}
-	if now := s.m.Bus.Read32(sequencerClock); int32(now-q.Start) >= 0 {
-		st.Bar = int((now-q.Start)/q.BarTicks) % st.Bars
+	if q.Bar >= 0 {
+		st.Bar = q.Bar % st.Bars
 	}
 	return st
 }
@@ -98,7 +124,8 @@ func (s *Server) startPerformanceSequenceLocked(command performanceCommand) erro
 		if barTicks == 0 {
 			return fmt.Errorf("the pattern clock is not ready")
 		}
-		s.sequence = &performanceSequence{Spec: spec, Start: nextLaunchTick(b.Read32(sequencerClock), barTicks), BarTicks: barTicks}
+		// The first bar starts at the next bar line.
+		s.sequence = &performanceSequence{Spec: spec, Style: b.Read8(patternWorkspace + 10), Bar: -1, Queued: -1, Pos: barPosition(b.Read32(sequencerClock), barTicks)}
 		return nil
 	}
 	// Set up the first bar, then play from it.
@@ -121,48 +148,60 @@ func (s *Server) startPerformanceSequenceLocked(command performanceCommand) erro
 		return err
 	}
 	s.syncPanelPlayState()
-	barTicks = uint32(b.Read16(sequencerBarTicks))
-	if barTicks == 0 {
-		s.sequence = nil
-		return fmt.Errorf("the pattern clock is not ready")
-	}
-	s.sequence = &performanceSequence{Spec: spec, Start: b.Read32(sequencerClock), BarTicks: barTicks, Next: 1}
+	s.sequence = &performanceSequence{Spec: spec, Style: b.Read8(patternWorkspace + 10), Bar: 0, Queued: 0}
 	return nil
 }
 
-// Caller holds s.mu. Hand the next bar's changes to the launch slots half a
-// bar before its bar line. A section change also restates the chord in effect,
-// because the section loader brings in the section's own chord.
+// Caller holds s.mu. Count the bar lines, and from halfway through a bar
+// queue the next bar's changes. Nothing already playing is sent again: a
+// section reloads in full and a chord strikes its held notes again, both
+// audible. A bar's section means "be in this section", so one already playing
+// carries on where it is, and a chord already playing is not struck again. A
+// section change restates the chord in effect, because the section loader
+// brings in the section's own chord. A pattern change brings in the new
+// pattern's own section and chord, so the bar after it restates the loop's.
 func (s *Server) scheduleSequence() {
 	q := s.sequence
 	b := s.m.Bus
-	if b.Read8(0x403CCE) != 1 || b.Read8(sequencerPlaying) == 0 || uint32(b.Read16(sequencerBarTicks)) != q.BarTicks {
+	barTicks := uint32(b.Read16(sequencerBarTicks))
+	if b.Read8(0x403CCE) != 1 || b.Read8(sequencerPlaying) == 0 || barTicks == 0 {
 		s.sequence = nil
 		return
 	}
-	now := b.Read32(sequencerClock)
-	due := q.Start + uint32(q.Next)*q.BarTicks
-	if int32(now-due) > 0 {
-		// Fell behind (a long pause in the machine): rejoin at the next bar.
-		q.Next = int((now-q.Start)/q.BarTicks) + 1
-		due = q.Start + uint32(q.Next)*q.BarTicks
+	pos := barPosition(b.Read32(sequencerClock), barTicks)
+	// A bar line takes the position from late in one bar to early in the
+	// next. A pattern change sets the clock back to 0 a few ticks after its
+	// bar line, which is no new bar.
+	if pos < q.Pos && q.Pos >= barTicks/2 {
+		q.Bar++
 	}
-	if int32(now+q.BarTicks/2-due) < 0 {
+	q.Pos = pos
+	next := q.Bar + 1
+	if q.Queued >= next || pos < barTicks/2 {
 		return
 	}
+	q.Queued = next
 	n := len(q.Spec.Chords)
-	bar := q.Next % n
-	q.Next++
-	style := b.Read8(patternWorkspace + 10)
-	section := q.Spec.Sections[bar]
-	if section >= 0 {
-		s.sectionLaunch = &performanceLaunch{Command: performanceCommand{Action: "section", Value: section, Grid: "bar"}, Due: due, Style: style, BarTicks: q.BarTicks, Source: section}
+	bar := next % n
+	section, chord := q.Spec.Sections[bar], q.Spec.Chords[bar]
+	if style := b.Read8(patternWorkspace + 10); style != q.Style {
+		q.Style = style
+		section = q.Spec.sectionAt(bar)
+		chord, _ = q.Spec.chordAt(bar)
 	}
-	chord := q.Spec.Chords[bar]
+	if section >= 0 && s.sectionLaunch == nil && int(b.Read8(patternWorkspace+11)) == section {
+		section = -1 // already playing
+	}
 	if len(chord) != 2 && section >= 0 {
 		chord, _ = q.Spec.chordAt(bar)
 	}
+	if len(chord) == 2 && section < 0 && s.chordLaunch == nil && int(b.Read8(0x404C00)) == chord[0] && int(b.Read8(0x404C01)) == chord[1] {
+		chord = nil // already playing
+	}
+	if section >= 0 {
+		s.queuePerformanceLaunchLocked(performanceCommand{Action: "section", Value: section, Grid: "bar"})
+	}
 	if len(chord) == 2 {
-		s.chordLaunch = &performanceLaunch{Command: performanceCommand{Action: "chord", Root: chord[0], ChordType: chord[1], Grid: "bar"}, Due: due, Style: style, BarTicks: q.BarTicks}
+		s.queuePerformanceLaunchLocked(performanceCommand{Action: "chord", Root: chord[0], ChordType: chord[1], Grid: "bar"})
 	}
 }
